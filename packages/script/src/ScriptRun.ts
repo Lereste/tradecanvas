@@ -6,6 +6,8 @@ import { Outputs, type ScriptDeclarations, type ScriptError, type ScriptOutput }
 import { currentScope, inScope, type Scope } from './scope.js';
 import { arrayOf, keep, seriesOf } from './state.js';
 import { ScriptDrawings } from './drawings.js';
+import { ScriptAlerts, type ScriptAlert } from './alerts.js';
+import { ScriptLogs, type ScriptLog } from './logs.js';
 import { securityOf } from './security.js';
 import { symbolSecurityOf } from './securitySymbol.js';
 import { lowerSecurityOf } from './securityLower.js';
@@ -43,6 +45,12 @@ export interface ScriptRunOptions {
    * reads (`intervals`). One not given reads none.
    */
   intervalSeries?: Readonly<Record<string, readonly OHLCBar[]>>;
+  /**
+   * When each alert of a run before this one last sent (its
+   * `alertsSentAt`): a run made again of the same script, for the bars
+   * again, does not send once a bar twice for the live bar.
+   */
+  alertsSentAt?: readonly number[];
 }
 
 /** How many other symbols a script may read. */
@@ -70,6 +78,9 @@ export type UpdateKind = 'tick' | 'bar' | 'reload';
 export class ScriptRun {
   private scope!: Scope;
   private outputs!: Outputs;
+  private sent!: ScriptAlerts;
+  /** The lines the script wrote. */
+  private logged!: ScriptLogs;
   private onBar!: OnBar;
   private prices!: Record<Price, Column<Float64Array>>;
   private count = 0;
@@ -131,12 +142,40 @@ export class ScriptRun {
     return this.outputs.output(this.count, this.failures);
   }
 
+  /**
+   * The alerts the script sent (`alert` in its setup) in the last `tick`,
+   * `next` or `update`, in the order sent: read them after each. The bars
+   * loaded send none.
+   */
+  get alerts(): readonly ScriptAlert[] {
+    return this.sent.list;
+  }
+
+  /**
+   * The time of the bar each alert last sent on, in the order the setup
+   * declares them (NaN: not yet): what a run made in this one's place is
+   * given as `alertsSentAt`.
+   */
+  get alertsSentAt(): readonly number[] {
+    return this.sent.memory;
+  }
+
+  /**
+   * The lines the script wrote (`log` in its setup), oldest first: each
+   * bar's as its last run said them, the setup's before them, the latest
+   * 1,000 of them. Those of a bar it stopped on are kept.
+   */
+  get logs(): readonly ScriptLog[] {
+    return this.logged.list;
+  }
+
   /** Run all of `bars` from the start; the last one stays live. */
   load(bars: readonly OHLCBar[]): void {
     this.loaded = bars;
     if (!this.fresh) this.start();
     this.fresh = false;
     this.clockIn();
+    this.sent.begin(false);
     this.lastIndex = bars.length - 1;
     this.lastTime = bars.length > 0 ? bars[bars.length - 1].time : Number.NaN;
     for (let i = 0; i < bars.length; i++) {
@@ -152,6 +191,7 @@ export class ScriptRun {
     if (this.count === 0) return this.load([bar]);
     this.fresh = false;
     this.clockIn();
+    this.sent.begin(true);
     const i = this.count - 1;
     this.write(i, bar);
     if (i === this.lastIndex) this.lastTime = bar.time;
@@ -173,6 +213,7 @@ export class ScriptRun {
     if (this.count === 0) return this.load([bar]);
     this.fresh = false;
     this.clockIn();
+    this.sent.begin(true);
     this.closeLive();
     this.goLive();
     const i = this.count;
@@ -198,6 +239,8 @@ export class ScriptRun {
       this.next(bar);
       return 'bar';
     }
+    // No bar ran: what the update before sent is not this one's.
+    this.sent.begin(false);
     return 'reload';
   }
 
@@ -207,6 +250,11 @@ export class ScriptRun {
     this.scope = scope;
     this.prices = Object.fromEntries(PRICES.map((p) => [p, floatColumn()])) as Record<Price, Column<Float64Array>>;
     this.outputs = new Outputs(scope);
+    // Not there before the first setup, which knows what a run before this one sent; after, a new setup's alerts know when the last one's sent.
+    const sentBefore = (this.sent as ScriptAlerts | undefined)?.memory ?? this.options.alertsSentAt;
+    this.sent = new ScriptAlerts(scope, (bar) => this.prices.time.get(bar), sentBefore);
+    const logged = new ScriptLogs(scope, (bar) => this.prices.time.get(bar));
+    this.logged = logged;
     this.count = 0;
     this.failures = [];
     this.haltedAt = -1;
@@ -226,8 +274,10 @@ export class ScriptRun {
       candles: (title, options) => this.outputs.candles(title, options),
       fill: (a, b, options) => this.outputs.fill(a, b, options),
       bgcolor: (options) => this.outputs.bgcolor(options),
-      barcolor: () => this.outputs.barcolor(),
+      barcolor: (options) => this.outputs.barcolor(options),
       alertCondition: (title, options) => this.outputs.alertCondition(title, options),
+      alert: (options) => this.sent.declare(options),
+      log: logged.logger,
       drawings: (limits) => this.outputs.addDrawings(new ScriptDrawings(currentScope('drawings'), limits)),
       request: {
         security: (interval, setup, options = {}) => {
@@ -282,6 +332,7 @@ export class ScriptRun {
       hline: (price, options) => this.outputs.hline(price, options),
       state: { var: keep, array: arrayOf, series: seriesOf },
     }));
+    logged.run();
     this.outputs.close();
     if (typeof this.onBar !== 'function') throw new Error(`script '${this.script.id}': setup must return what each bar runs`);
     this.declared = this.outputs.declarations(this.script.overlay === true);
@@ -472,8 +523,9 @@ export class ScriptRun {
       failure = error;
     }
     // A limit stops the bar even when the script caught it; the run's time is read once the bar is done.
-    failure = scope.breach ?? failure ?? this.overTime();
-    if (failure === null) return;
+    failure = scope.breach ?? failure ?? this.sent.over ?? this.overTime();
+    if (failure === null) return this.sent.keep();
+    this.sent.drop();
     this.haltedAt = i;
     const limit = failure instanceof ScriptLimitError ? { limit: failure.limit } : {};
     this.failures.push({ bar: i, message: failure instanceof Error ? failure.message : String(failure), ...lineOf(failure), ...limit });

@@ -103,6 +103,7 @@ import { CHART_STYLE_KEYS, type ChartStyleKey } from '@tradecanvas/commons';
 import { WidgetCompares, type ComparesHost } from './WidgetCompares.js';
 import { WidgetWatchlists, type WatchlistsHost } from './WidgetWatchlists.js';
 import { WidgetAlerts, type AlertsHost } from './WidgetAlerts.js';
+import { indicatorAlertText } from './alertWords.js';
 import { WidgetTrading, refusalReason, type TradingHost } from './WidgetTrading.js';
 import { WidgetMenus, type MenusHost } from './WidgetMenus.js';
 import { WidgetLegendView, type LegendHost, legendRowInset, STACK_GAP } from './WidgetLegendView.js';
@@ -476,6 +477,8 @@ export class ChartWidget {
   private marksDefault = true;
 
   constructor(container: HTMLElement, givenOptions: ChartWidgetOptions = {}) {
+    // Checked before anything is built: a throw later would leave the widget's stylesheet behind.
+    if (!container || typeof container.appendChild !== 'function') throw new TypeError('ChartWidget needs a container element');
     const options = withFeedAdapter(givenOptions);
     this.options = options;
     const { isDark, resolvedTheme, features, chartFeatures } = this.readOptions(options);
@@ -1649,6 +1652,14 @@ export class ChartWidget {
       this.say(fill(this.t('alerts.fired'), { text }), 'info', 'bell');
       this.alerting.alertNotifier?.notify(text);
     });
+    // An alert an indicator sends itself (a script's `alert()`): said as an alert that went off is.
+    this.chart.on('indicatorAlert', (e) => {
+      if (!this.featureState.alerts) return;
+      const text = indicatorAlertText(e.payload);
+      this.say(fill(this.t('alerts.fired'), { text }), 'info', 'bell');
+      // A script may send many at once: the toast shows the last, and only the first few sound or notify.
+      if (this.alerting.noteIndicatorAlert()) this.alerting.alertNotifier?.notify(text);
+    });
 
     // The indicators dialog, from the toolbar's Indicators button.
     this.indicatorPickerPart = this.lazyPart(DIALOGS.indicatorPicker, ({ WidgetIndicatorPicker }) => new WidgetIndicatorPicker(this.overlayHost, {
@@ -2011,6 +2022,7 @@ export class ChartWidget {
     return this.watching.setWatchlists(lists, activeList);
   }
 
+  /** Show another watchlist, by its id. */
   setActiveWatchlist(id: string): void {
     return this.watching.setActiveWatchlist(id);
   }
@@ -2020,6 +2032,7 @@ export class ChartWidget {
     return this.watching.addToWatchlist(symbol, listId);
   }
 
+  /** Take a symbol off a watchlist (the active one when `listId` is left out). */
   removeFromWatchlist(symbol: string, listId?: string): void {
     return this.watching.removeFromWatchlist(symbol, listId);
   }
@@ -2157,7 +2170,10 @@ export class ChartWidget {
     return this.options.locale || 'en';
   }
 
+  /** Show another symbol: its bars come from the data adapter. */
   async setSymbol(symbol: string): Promise<void> {
+    // A destroyed widget opens no connection that nothing would close.
+    if (this.destroyed) return;
     // Flush the outgoing symbol's layout BEFORE switching state, so the
     // saved snapshot reflects what the user actually saw under that ticker.
     this.layouts.flushActiveLayout();
@@ -2209,9 +2225,9 @@ export class ChartWidget {
     return this.watching.setWatchlistEntry(symbol, entry);
   }
 
-  /** Ignored when the chart's `features.timeframes` whitelist leaves `tf` out. */
+  /** Show another interval: its bars come from the data adapter. Ignored when the chart's `features.timeframes` whitelist leaves `tf` out. */
   async setTimeframe(tf: TimeFrame): Promise<void> {
-    if (!this.chart.isTimeframeAllowed(tf)) return;
+    if (this.destroyed || !this.chart.isTimeframeAllowed(tf)) return;
     // The user's pick: it bounds the range bar from now on, and wins over a range on its way.
     this.chosenTimeframe = tf;
     this.intervals.rangeSeq++;
@@ -2247,6 +2263,7 @@ export class ChartWidget {
     await this.switchLocalTimeframe();
   }
 
+  /** The widget's colours: `'dark'`, `'light'`, or a whole theme. */
   setTheme(theme: import('@tradecanvas/commons').ThemeName | Theme): void {
     const isDark = this.resolveIsDark(theme);
     this.themeOf = { ...this.themeOf, [isDark ? 'dark' : 'light']: this.hostTheme(theme) };
@@ -2256,6 +2273,7 @@ export class ChartWidget {
     this.updateUI();
   }
 
+  /** The widget's `Chart`, for anything the widget has no method of its own for. */
   getChart(): Chart {
     return this.chart;
   }
@@ -2410,6 +2428,7 @@ export class ChartWidget {
     this.chart.setShapes({ tagRadius: this.ui.tagRadius });
   }
 
+  /** Take the widget off the page, and its chart, and stop all they run. */
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
@@ -3872,6 +3891,7 @@ export class ChartWidget {
     this.setSettings({ crosshairCursor: kind });
   }
 
+  /** The pointer's look over the chart, as the Chart Settings have it. */
   getCrosshairCursor(): CrosshairCursor {
     return this.chartSettings.settingsState.crosshairCursor;
   }
@@ -4039,7 +4059,7 @@ export class ChartWidget {
   }
 
   private async connectStream(): Promise<void> {
-    if (!this.adapter) return;
+    if (!this.adapter || this.destroyed) return;
     const seq = ++this.connectSeq;
 
     this.state = {

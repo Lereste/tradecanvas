@@ -1043,7 +1043,14 @@ shades the pane behind each bar that has a value. To colour bar by bar,
 return a line of colour indexes and name it in the plot's `colorBy`
 (`{ key: 'avg', title: 'Avg', color: 0, colorBy: 'avgColor' }`): bar `i` is
 drawn in `style.colors[avgColor[i]]`, a bar without one in `color`.
-`kind: 'area'` shades a line down to zero (or to the pane's edge); `kind:
+`kind: 'area'` shades a line down to zero (or to the pane's edge), and a
+histogram's columns grow from zero: `base: 50` on either is the value in its
+place, which a histogram's pane keeps in view. `join: true` draws a line
+through a plot of `kind: 'dots'`, and `trackPrice: true` a dotted line across
+the pane at a plot's last value. `fills: [{ between: ['upper', 'lower'],
+color: 0 }]` shades between two lines where both have a value: `where:
+'recent'` only on the stretches that end on a bar with a number in the line
+`recent`, and `acrossGaps: true` across the bars where one has none. `kind:
 'barColor'` paints the candles or OHLC bars it has a value at, in its colour;
 `kind: 'candles'` draws a candle a bar from four fields, `key` the close and
 `candle: { open, high, low }` the rest (`{ key: 'haClose', title: 'HA', color:
@@ -1053,7 +1060,10 @@ output: labels, lines, boxes and polylines at `{ bar, value }` points (`bar`
 is the place among the chart's bars), `lineFill` between two lines, and tables
 in a place of the pane (`{ kind: 'table', position: 'top-right', columns, rows,
 cells: [{ column, row, text }] }`), drawn over its plots and not saved as the
-viewer's drawings.
+viewer's drawings. A label's and a cell's text takes `font: 'monospace'`
+(figures line up from line to line), `bold` and `italic`; a box's, `textFont`,
+`textBold` and `textItalic`, and `textWrap: true` breaks it into lines no wider
+than the box. In a script the same go to `draw.label`, `draw.box` and a table's `cell`.
 To let the viewer set an alert on a moment the indicator says, name a line in
 `alertConditions` (`[{ key: 'up', title: 'Cross up', message: 'Fast over slow' }]`)
 and return `true` on the bars it holds: the widget's alert form lists it as
@@ -1087,8 +1097,8 @@ class RangePosition extends IndicatorBase {
     plots: [{ key: 'value', title: 'RP', color: 0 }],
     scale: { min: 0, max: 100 },
     levels: [20, 80],
-    // Optional: some levels drawn whole in a colour of their own; the rest stay faint and dashed.
-    levelLooks: [{ price: 80, color: '#ef4444', title: 'High' }, { price: 20, color: '#22c55e', title: 'Low' }],
+    // Optional: some levels drawn whole in a colour, a dash and a width of their own; the rest stay faint and dashed.
+    levelLooks: [{ price: 80, color: '#ef4444', width: 2, title: 'High' }, { price: 20, color: '#22c55e', title: 'Low' }],
   };
 
   calculate(data: DataSeries, config: IndicatorConfig): IndicatorOutput {
@@ -1163,7 +1173,9 @@ breaks its line where that output field changes, as VWAP does each session.
 
 To mark some bars (where a line turns, a signal), give them a field and a
 plot of `kind: 'markers'`; leave the field unset on the bars without a mark. `text: 'Buy'` writes
-by each mark, or in it with `shape: 'labelUp'` or `'labelDown'`.
+by each mark, or in it with `shape: 'labelUp'` or `'labelDown'`, and
+`char: 'B'` draws that character as each mark in place of the shape (a
+script's `shape(title, { char: 'B' })` too).
 It is drawn as a shape, at the value or above or below the bar on the price
 pane, and is not a value: no legend value, no axis tag, no export column.
 Not `'dots'`, which is a line and gets all of those.
@@ -1568,6 +1580,87 @@ async function runSource(source: string): Promise<string | null> {
     return error instanceof ScriptSourceError ? `line ${error.line ?? '?'}: ${error.message}` : String(error);
   }
 }
+```
+
+A script sends alerts of its own with `alert()` in its setup: `.send(message)`
+on a bar, once a bar unless `frequency` is `'close'` (as the bar closes) or
+`'all'` (each tick that asks). The bars loaded send none. A run without a chart
+tells them in `run.alerts` after each `tick`, `next` or `update`, so one script
+draws on the chart and sends from a server. On a chart each comes with the
+`indicatorAlert` event (`chart.on('indicatorAlert', (e) => e.payload.message)`),
+which `ChartWidget` says in a toast; none comes with the `alerts` feature off or
+in a replay. `alertCondition` is the other kind: a moment a viewer sets an
+alert on.
+
+```ts
+import type { OHLCBar } from '@tradecanvas/commons';
+import { defineScript, ScriptRun, ta, type ScriptAlert } from '@tradecanvas/script';
+
+declare const history: OHLCBar[];
+declare function onBar(listener: (bar: OHLCBar) => void): void;
+declare function post(alert: ScriptAlert): Promise<void>;
+
+const rsiAlert = defineScript({
+  id: 'rsiAlert',
+  name: 'RSI alert',
+  inputs: { length: { default: 14, kind: 'int', min: 1 } },
+  setup({ inputs, plot, alert }) {
+    const rsi = ta.rsi(inputs.length);
+    const line = plot('RSI');
+    const over = alert({ title: 'Overbought', frequency: 'close' });
+    return (bar) => {
+      const value = line.set(rsi(bar.close));
+      if (value > 70) over.send(`RSI closed at ${value.toFixed(1)}`);
+    };
+  },
+});
+
+const run = new ScriptRun(rsiAlert, { length: 14 }, { interval: '5m' });
+run.load(history);
+onBar((bar) => {
+  run.update(bar); // a tick of the live bar, or a new bar
+  for (const alert of run.alerts) void post(alert);
+});
+```
+
+A script writes lines for whoever is writing it with `log` in its setup:
+`log.info(message)`, `log.warning(message)`, `log.error(message)`, on a bar or
+in the setup. A run keeps each bar's lines as its last run wrote them (the live
+bar's are replaced on each tick, not added to), those of a bar that threw too,
+and its latest 1,000 in all. Read them in `run.logs`, or on a chart in the
+indicator's output, `meta.logs`, beside `meta.errors`; a line of the setup has
+`bar: -1`. Nothing is drawn of them.
+
+```ts
+import { Chart } from '@tradecanvas/chart';
+import { defineScript, scriptIndicator, ta, type ScriptLog } from '@tradecanvas/script';
+
+const crosses = defineScript({
+  id: 'crosses',
+  name: 'Crosses',
+  overlay: true,
+  inputs: { fast: { default: 9, kind: 'int', min: 1 }, slow: { default: 21, kind: 'int', min: 1 } },
+  setup({ inputs, plot, state, log }) {
+    if (inputs.fast >= inputs.slow) log.warning('fast is not shorter than slow');
+    const fast = ta.ema(inputs.fast);
+    const slow = ta.ema(inputs.slow);
+    const line = plot('Fast');
+    const above = state.var(false);
+    return (bar) => {
+      const f = line.set(fast(bar.close));
+      const s = slow(bar.close);
+      if (f > s !== above.value) log.info(`${f > s ? 'up' : 'down'} at ${bar.close}`);
+      above.value = f > s;
+    };
+  },
+});
+
+const chart = new Chart(document.getElementById('chart')!, {});
+chart.registerIndicator(scriptIndicator(crosses));
+const id = chart.addIndicator('crosses');
+// Read when the chart has computed it, and again after a tick: the live bar's lines are its last run's.
+const lines = ((id ? chart.getIndicatorOutput(id)?.meta?.logs : undefined) ?? []) as ScriptLog[];
+for (const line of lines) console.log(line.bar, line.level, line.message);
 ```
 
 ## An overlay of your own, on the price grid

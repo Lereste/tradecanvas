@@ -236,7 +236,7 @@ calculate(data, config, context) {
     (<code>shape</code>: <code>'dot'</code>, <code>'triangleUp'</code>, <code>'arrowUp'</code>, <code>'cross'</code>,
     <code>'labelUp'</code>…) on the bars where the field
     has a value, at it, at the top or the bottom of the pane, or, on the price pane, above or below the bar
-    (<code>position</code>), with its <code>text</code> by it or, in a label, in it (<code>textColor</code>), or <code>'background'</code>, the pane's whole height behind each bar with a value, drawn
+    (<code>position</code>), with its <code>text</code> by it or, in a label, in it (<code>textColor</code>), each <code>size</code> px across (2 to 40) until the viewer sets a size of their own, a character in place of the shape with <code>char: 'B'</code> (<code>size</code> is then its height), or <code>'background'</code>, the pane's whole height behind each bar with a value, drawn
     behind the bars and the levels, at the plot's <code>opacity</code> (0.1 unless set), <code>'area'</code>, a line with
     the space down to zero shaded under it, or <code>'barColor'</code>, the price bars painted in its colour on the bars
     it has a value at, over candles and OHLC bars and under every line (another chart type, the left scale, a pane of
@@ -248,6 +248,9 @@ calculate(data, config, context) {
     the index of the colour to draw in there, and <code>paletteBy</code> one that indexes the output's own
     <code>palette</code> (colours known only as it runs). A line's stretch takes the colour of the bar it ends on.
     <code>width</code>, <code>lineStyle</code>, <code>opacity</code> and <code>breakOn</code> set a line's look.
+    <code>base</code> is the value a histogram's columns grow from, up or down, and an area is shaded to (zero unless
+    set; a histogram's pane keeps it in view), <code>join: true</code> draws a line through a plot's dots, and
+    <code>trackPrice: true</code> a dotted line across the pane at the plot's last value, in the colour it has there.
     <code>fills</code> shade between two plots, coloured bar by bar the same way; a colour see-through of its own
     (<code>#rrggbbaa</code>) keeps its alpha, times the fill's <code>opacity</code>.</li>
   <li><strong>Inputs</strong> say how each input in <code>defaultConfig</code> is edited: <code>kind</code>,
@@ -274,7 +277,10 @@ calculate(data, config, context) {
     <code>{'{'} kind: 'table', position: 'top-right', columns, rows, cells {'}'}</code>, stands in a place of the pane
     over the bars, clear of the legend and of other indicators' tables. On the price pane a label keeps clear of the
     legend too: behind it, the label goes to the point's other side, else beside it. With the point itself behind the
-    legend, the label goes under the legend at the point's bar, with no pointer: there its height is not its value. They are not the viewer's drawings: nothing picks,
+    legend, the label goes under the legend at the point's bar, with no pointer: there its height is not its value.
+    A label's and a cell's text takes <code>font: 'monospace'</code>, <code>bold</code> and <code>italic</code>, a
+    box's <code>textFont</code>, <code>textBold</code> and <code>textItalic</code>, and a box with
+    <code>textWrap: true</code> breaks its text into lines no wider than itself. They are not the viewer's drawings: nothing picks,
     moves or saves them, and they show and hide with the indicator.</li>
   <li><strong>Moments to be told of</strong>: <code>alertConditions</code> names output fields that are 1 on the bars
     a condition holds (a cross, a signal) and 0 on the others, each with a <code>title</code> and a

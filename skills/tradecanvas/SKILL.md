@@ -42,13 +42,14 @@ also works on a widget.
    the type check. `addIndicator` returns an instance id (`null` if the feature or
    id is turned off); later calls take that instance id, not the indicator id.
 6. **Live updates:** `appendBar` for a new bar, `updateLastBar` for the forming
-   one, `updateBar` for a closed bar the feed corrects (same `time`, anywhere
-   in the series; `false` when no loaded bar has it). Never `setData` on every
-   tick, or to fix a bar: it resets the view and recomputes everything. The
-   close of a new or forming bar is the live price: the price line, the alerts
-   and the orders' P&L follow it (a feed with only a price, no bars:
-   `setCurrentPrice`); a correction is not. A connected feed corrects a bar by
-   sending it again with `closed: true`.
+   one, `updateBar` for a closed bar the feed corrects (same `time`, anywhere in
+   the series; `false` when no loaded bar has it). A bar is placed by its time:
+   an older one given to `appendBar` or `updateLastBar` is left out. Never
+   `setData` on every tick, or to fix a bar: it resets the view and recomputes
+   everything. The close of a new or forming bar is the live price: the price
+   line, the alerts and the orders' P&L follow it (a feed with only a price, no
+   bars: `setCurrentPrice`); a correction is not. A connected feed corrects a
+   bar by sending it again with `closed: true`.
 7. Read values with `chart.getIndicatorOutput(instanceId)?.series[i]` (an object
    keyed by the indicator's line keys), not by guessing from the drawing, after
    `await chart.whenIndicatorsReady()`: it resolves at once in 3.x, and from 4.0
@@ -207,6 +208,7 @@ const line = chart.addDrawing({
 if (line && chart.canAddDrawingAlert(line)) chart.createAlert({ with: { drawing: line }, condition: 'crossingDown', trigger: 'oncePerBarClose' });
 chart.createAlert({ value: 65_000, condition: 'crossingUp', message: 'BTC above 65k' }); // checked on each live price: a stream's, updateLastBar, appendBar, setCurrentPrice
 chart.on('alertTriggered', (e) => console.log(e.payload.message));
+chart.on('indicatorAlert', (e) => console.log(e.payload.name, e.payload.message)); // one a script sends itself with alert(): no alert is set for it
 chart.setPositions([{ id: 'p1', side: 'buy', entryPrice: 62_500, quantity: 0.5, stopLoss: 61_000, takeProfit: 66_000 }]);
 chart.on('positionModify', (e) => console.log('stop or target dragged', e.payload));
 chart.modifyPositionIntent({ positionId: 'p1', trailingStop: 400 }); // the stop trails the price by 400 (tag: TSL); null ends it. The paper account moves it; an order takes trailingStop too
@@ -350,7 +352,9 @@ and call no `onSettingsChange` listener.
 
 ## Events
 
-`chart.on(event, (e) => …)` — the payload is `e.payload`.
+`chart.on(event, (e) => …)` — the payload is `e.payload`. The ones used most are
+below; all of them (trading, alerts, marks, the book, replay…), each with its
+payload and when it comes, are in [references/events.md](references/events.md).
 
 | Event | Payload |
 |---|---|
@@ -419,7 +423,7 @@ opens named, with kind tabs and an exchange filter (recipe in [references/recipe
 `addToolbarDropdown`, `addSidebarButton`, `addStatusBarItem`, `getSlot('chart')`, `addHotkey`, a page in the
 dock with `addDockPage({ id, label, icon, element })` (the `onPanelChange` option says which panel is open), and
 the `chartMenuItems` / `drawingMenuItems` / `indicatorMenuItems` options. Style the widget with your
-own CSS through `--tcw-*` variables and `[data-tcw-part~="name"]` (stable through 1.x).
+own CSS through `--tcw-*` variables and `[data-tcw-part~="name"]` (changed only in a major release, with a migration note).
 
 ## When something looks wrong
 
@@ -438,6 +442,8 @@ own CSS through `--tcw-*` variables and `[data-tcw-part~="name"]` (stable throug
 
 - [references/indicators.md](references/indicators.md) — every built-in indicator: id, default params, lines, levels, source support (generated from the code).
 - [references/style-keys.md](references/style-keys.md) — every style key for `applyOverrides` and its kind (generated from the code).
+- [references/events.md](references/events.md) — every chart event, its payload and when it comes (generated from the code).
+- [references/api.md](references/api.md) — every public method of `Chart`, `ChartWidget` and `ChartWidgetGrid`, with what it does (generated from the code).
 - [references/migrate-from-tradingview.md](references/migrate-from-tradingview.md) — moving an app from TradingView's charting library or Lightweight Charts: the MCP tools that map its names and options, its datafeed kept as it is (`feedFromJsApi`, `udfFeed`), and what differs.
 - [references/recipes.md](references/recipes.md) — worked examples: custom data feeds, frameworks, indicators on indicators, a custom indicator, indicators on a long history computed in a worker (`indicatorWorker`), multi-chart layouts.
 - Docs site: https://tradecanvas.dev/ · API: https://tradecanvas.dev/docs/api

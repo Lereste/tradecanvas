@@ -3,6 +3,8 @@ import type { ScriptArray, ScriptSeries, Var } from './state.js';
 import type { DrawingLimits, ScriptDrawings } from './drawings.js';
 import type { SecurityOptions, SecuritySetup } from './security.js';
 import type { LowerOptions } from './securityLower.js';
+import type { AlertHandle, AlertOptions } from './alerts.js';
+import type { ScriptLogger } from './logs.js';
 import type { LineStyle, TimeFrame } from '@tradecanvas/commons';
 
 export type ScriptInputValue = number | string | boolean;
@@ -63,7 +65,7 @@ export interface ScriptPrices {
   readonly volume: PriceSeries;
 }
 
-/** How a plot is drawn: `'area'` a line with the space down to zero shaded under it. */
+/** How a plot is drawn: `'area'` a line with the space down to zero (or its `base`) shaded under it. */
 export type ScriptPlotKind = 'line' | 'histogram' | 'dots' | 'step' | 'area';
 
 /** Where what a bar sets is drawn. */
@@ -86,6 +88,16 @@ export interface PlotOptions extends ShiftOptions {
   kind?: ScriptPlotKind;
   /** Its line width in px. */
   width?: number;
+  /**
+   * For a `'histogram'` and an `'area'`: the value its columns grow from, up
+   * or down, or its shade is drawn to; unset: zero. A histogram's pane keeps
+   * it in view.
+   */
+  base?: number;
+  /** For `'dots'`: a line through the dots too, broken where a bar has no value. */
+  join?: boolean;
+  /** A dotted line across the pane at its last value, in the colour it has there. */
+  trackPrice?: boolean;
 }
 
 export interface PlotHandle {
@@ -119,10 +131,23 @@ export interface ShapeOptions extends ShiftOptions {
   /** Default under the bar. */
   position?: ShapePosition;
   color?: string;
+  /**
+   * A character drawn as each mark in place of its shape, in the mark's
+   * colour: a letter, a figure, a sign (a text of at most 32; of several
+   * characters the first is drawn). `size` is then its height; unset: as
+   * high as the chart's words.
+   */
+  char?: string;
   /** Words by each mark; `\n` starts a new row. */
   text?: string;
   /** Their colour; unset: the chart's text colour, or one that reads on a label. */
   textColor?: string;
+  /**
+   * How large each mark is, in px across (drawn from 2 to 40), until the
+   * viewer sets a size of their own; unset: as wide as the bars allow. A
+   * label with words is as large as its words.
+   */
+  size?: number;
 }
 
 export interface ShapeHandle {
@@ -133,6 +158,21 @@ export interface ShapeHandle {
 export interface FillOptions {
   /** Its colour, for the bars given none; a colour with an alpha of its own (`'#3b82f633'`) is shaded at that alpha. Unset: the first plot's, faint. */
   color?: string;
+  /**
+   * Only the last so many bars are shaded, the stretch to each from the bar
+   * before it (across gaps, from the last bar that has both plots): a whole
+   * number, 0 for none. They are the bars its first plot is drawn on, when
+   * that is moved on or back. Unset: every bar.
+   */
+  last?: number;
+  /**
+   * Shaded across the bars where one of its plots has no value, straight
+   * from the last bar that has both to the next one that does, in that
+   * bar's colour. Unset: it breaks there. From a view inside a gap, the
+   * bar it starts on and the one it ends on are looked for 100,000 bars
+   * each way.
+   */
+  acrossGaps?: boolean;
 }
 
 export interface FillHandle {
@@ -160,6 +200,13 @@ export interface AlertConditionHandle {
   set(on: boolean): boolean;
 }
 
+/**
+ * Which bars are painted: `offset` bars on (back, when negative) of the bar
+ * that says so, and only what the `last` so many bars say. A bar past the
+ * last has no candle, and is not painted.
+ */
+export type BarColorOptions = ShiftOptions;
+
 export interface BarColorHandle {
   /** The colour of this bar's candle (or OHLC bar); unset: the chart's own. */
   set(color?: string): void;
@@ -170,6 +217,8 @@ export interface HlineOptions {
   color?: string;
   /** Default `'dashed'`. Without a colour, in the axis colour, faint. */
   lineStyle?: LineStyle;
+  /** How wide it is drawn, in px (drawn from 1 to 10); default 1. */
+  width?: number;
   /** Its name: not drawn, and not shown in the indicator settings yet. */
   title?: string;
 }
@@ -229,15 +278,36 @@ export interface ScriptSetup<V> {
   /**
    * The price bars painted in a colour a bar, for a script drawn over the
    * prices (`overlay: true`), on a chart of candles or OHLC bars (another
-   * chart type, Renko or a line, shows them as they are).
+   * chart type, Renko or a line, shows them as they are). `offset` paints
+   * the bar that many bars on or back of the one that says so, and `last`
+   * only what the last so many bars say.
    */
-  barcolor(): BarColorHandle;
+  barcolor(options?: BarColorOptions): BarColorHandle;
   /**
    * A moment the script says, which a viewer can set an alert on: the
    * widget's alert form lists it as "<name>: <title>", and the alert fires
    * as it turns true. `.set(true)` on the bars it holds.
    */
   alertCondition(title: string, options?: AlertConditionOptions): AlertConditionHandle;
+  /**
+   * An alert the script sends itself, in words of its own for each
+   * (`.send('RSI at 71.2')` on a bar): once a bar unless `frequency` says
+   * `'close'` (only as the bar closes) or `'all'` (each tick that asks).
+   * The bars loaded send none: an alert is of a tick, or of a bar that came
+   * or closed, after them. A run tells them in its `alerts`
+   * (`ScriptRun`), and a chart with its `indicatorAlert` event, which a
+   * `ChartWidget` says in a toast.
+   */
+  alert(options?: AlertOptions): AlertHandle;
+  /**
+   * Lines for whoever writes the script: `log.info('rsi ' + value)`,
+   * `log.warning(…)`, `log.error(…)`, on a bar or in the setup. A run keeps
+   * each bar's lines as its last run said them (the live bar's are not
+   * added to on each tick), those of a bar that threw too, and the latest
+   * 1,000 in all: read them in its `logs` (`ScriptRun`), or on a chart in
+   * the indicator's output, `meta.logs`. Nothing is drawn of them.
+   */
+  log: ScriptLogger;
   /**
    * Labels, lines and boxes the script draws on its bars (`label()`,
    * `line()`, `box()`, `polyline()` through many points, `fill()` between

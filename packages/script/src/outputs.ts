@@ -4,6 +4,7 @@ import type { ScriptLimit } from './limits.js';
 import { colorColumn, flagColumn, floatColumn, type Column } from './Column.js';
 import type {
   BarColorHandle,
+  BarColorOptions,
   AlertConditionHandle,
   AlertConditionOptions,
   BackgroundHandle,
@@ -34,6 +35,9 @@ export interface PlotDeclaration extends ShiftDeclaration {
   readonly kind: ScriptPlotKind;
   readonly color?: string;
   readonly width?: number;
+  readonly base?: number;
+  readonly join?: true;
+  readonly trackPrice?: true;
 }
 
 export interface ShapeDeclaration extends ShiftDeclaration {
@@ -41,8 +45,10 @@ export interface ShapeDeclaration extends ShiftDeclaration {
   readonly shape: IndicatorMarkerShape;
   readonly position: ShapePosition;
   readonly color?: string;
+  readonly char?: string;
   readonly text?: string;
   readonly textColor?: string;
+  readonly size?: number;
 }
 
 export interface CandleDeclaration extends ShiftDeclaration {
@@ -54,6 +60,7 @@ export interface LevelDeclaration {
   readonly price: number;
   readonly color?: string;
   readonly lineStyle?: LineStyle;
+  readonly width?: number;
   readonly title?: string;
 }
 
@@ -61,6 +68,9 @@ export interface FillDeclaration {
   /** The two plots it shades between, by their place among the plots. */
   readonly between: readonly [number, number];
   readonly color?: string;
+  /** Shaded on the last so many bars only. */
+  readonly last?: number;
+  readonly acrossGaps?: true;
 }
 
 export interface BackgroundDeclaration extends ShiftDeclaration {
@@ -83,6 +93,8 @@ export interface ScriptDeclarations {
   readonly backgrounds: readonly BackgroundDeclaration[];
   /** How many `barcolor()` the script asked for. */
   readonly barColors: number;
+  /** Which bars each `barcolor()` paints: its offset and its last bars. */
+  readonly barColorShifts: readonly ShiftDeclaration[];
   readonly alertConditions: readonly AlertConditionDeclaration[];
 }
 
@@ -149,6 +161,8 @@ export interface ScriptOutput {
   readonly backgrounds: readonly BackgroundOutput[];
   /** Each `barcolor()`'s colour a bar: 0 for the chart's own. */
   readonly barColors: readonly BarColors[];
+  /** Which bars each paints: its offset and its last bars. */
+  readonly barColorShifts: readonly ShiftDeclaration[];
   readonly alertConditions: readonly AlertConditionOutput[];
   /** The colours bars were given, each once. */
   readonly palette: readonly string[];
@@ -165,6 +179,16 @@ const MAX_OFFSET = 500;
 
 /** The longest a mark's words may be: drawn by each mark, every frame. */
 export const MAX_MARK_TEXT = 1000;
+/**
+ * The most units of a mark's character: one a reader sees as one may be
+ * several (a letter with its accents, a sign joined of others).
+ */
+export const MAX_MARK_CHAR = 32;
+/** Whether `value` can be a mark's character: a text, and a short one. */
+export const isMarkChar = (value: unknown): value is string => typeof value === 'string' && value.length <= MAX_MARK_CHAR;
+
+/** A length in pixels a script may ask for: a number above 0. How far it is drawn is the chart's to say. */
+const isLength = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
 
 /** A declaration's offset and last bars, checked; those that say nothing are left out. */
 function shiftOf(what: string, { offset, last }: ShiftOptions): ShiftDeclaration {
@@ -207,7 +231,7 @@ export class Outputs {
   private readonly fills: ColorSlot<FillDeclaration>[] = [];
   private readonly backgrounds: ColorSlot<BackgroundDeclaration>[] = [];
   private readonly conditions: { declaration: AlertConditionDeclaration; on: Column<Uint8Array> }[] = [];
-  private readonly barColorSlots: Column<Uint16Array>[] = [];
+  private readonly barColorSlots: ColorSlot<ShiftDeclaration>[] = [];
   private readonly levels: LevelDeclaration[] = [];
   private readonly drawingLists: ScriptDrawings[] = [];
   private readonly palette: string[] = [];
@@ -231,7 +255,7 @@ export class Outputs {
       for (const fill of this.fills) fill.colors.set(bar, 0);
       for (const background of this.backgrounds) background.colors.set(bar, 0);
       for (const condition of this.conditions) condition.on.set(bar, 0);
-      for (const colors of this.barColorSlots) colors.set(bar, 0);
+      for (const painted of this.barColorSlots) painted.colors.set(bar, 0);
     });
   }
 
@@ -258,8 +282,18 @@ export class Outputs {
 
   plot(title: string, options: PlotOptions = {}): PlotHandle {
     this.declaring('plot');
+    if (options.base !== undefined && !(typeof options.base === 'number' && Number.isFinite(options.base))) throw new RangeError('plot: its base is a number');
     const slot: PlotSlot = {
-      declaration: { title, kind: options.kind ?? 'line', ...(options.color ? { color: options.color } : {}), ...(options.width ? { width: options.width } : {}), ...shiftOf('plot', options) },
+      declaration: {
+        title,
+        kind: options.kind ?? 'line',
+        ...(options.color ? { color: options.color } : {}),
+        ...(options.width ? { width: options.width } : {}),
+        ...(options.base !== undefined ? { base: options.base } : {}),
+        ...(options.join ? { join: true } : {}),
+        ...(options.trackPrice ? { trackPrice: true } : {}),
+        ...shiftOf('plot', options),
+      },
       values: floatColumn(),
       colors: colorColumn(),
     };
@@ -278,14 +312,19 @@ export class Outputs {
   shape(title: string, options: ShapeOptions = {}): ShapeHandle {
     this.declaring('shape');
     if (options.text && options.text.length > MAX_MARK_TEXT) throw new RangeError(`shape: its text is at most ${MAX_MARK_TEXT} characters`);
+    if (options.size !== undefined && !isLength(options.size)) throw new RangeError('shape: its size is a number of pixels above 0');
+    if (options.char !== undefined && !isMarkChar(options.char)) throw new RangeError(`shape: its char is one character, a text of at most ${MAX_MARK_CHAR}`);
     const slot: ShapeSlot = {
       declaration: {
         title,
         shape: options.shape ?? 'triangleUp',
         position: options.position ?? 'belowBar',
         ...(options.color ? { color: options.color } : {}),
+        // A blank is no character: the shape is drawn.
+        ...(options.char?.trim() ? { char: options.char } : {}),
         ...(options.text ? { text: options.text } : {}),
         ...(options.textColor ? { textColor: options.textColor } : {}),
+        ...(options.size !== undefined ? { size: options.size } : {}),
         ...shiftOf('shape', options),
       },
       on: flagColumn(),
@@ -326,7 +365,12 @@ export class Outputs {
     const second = this.handles.get(b);
     if (first === undefined || second === undefined) throw new Error('fill is between two plots of the same script');
     const slot: ColorSlot<FillDeclaration> = {
-      declaration: { between: [first, second], ...(options.color ? { color: options.color } : {}) },
+      declaration: {
+        between: [first, second],
+        ...(options.color ? { color: options.color } : {}),
+        ...shiftOf('fill', { last: options.last }),
+        ...(options.acrossGaps ? { acrossGaps: true } : {}),
+      },
       colors: colorColumn(),
     };
     this.fills.push(slot);
@@ -354,10 +398,10 @@ export class Outputs {
     return list;
   }
 
-  barcolor(): BarColorHandle {
+  barcolor(options: BarColorOptions = {}): BarColorHandle {
     this.declaring('barcolor');
     const colors = colorColumn();
-    this.barColorSlots.push(colors);
+    this.barColorSlots.push({ declaration: shiftOf('barcolor', options), colors });
     return {
       set: (color) => {
         colors.set(this.scope.bar, color === undefined ? 0 : this.colorIndex(color));
@@ -379,6 +423,7 @@ export class Outputs {
 
   hline(price: number, options: HlineOptions = {}): void {
     this.declaring('hline');
+    if (options.width !== undefined && !isLength(options.width)) throw new RangeError('hline: its width is a number of pixels above 0');
     this.levels.push({ price, ...options });
   }
 
@@ -392,6 +437,7 @@ export class Outputs {
       fills: this.fills.map((f) => f.declaration),
       backgrounds: this.backgrounds.map((b) => b.declaration),
       barColors: this.barColorSlots.length,
+      barColorShifts: this.barColorSlots.map((painted) => painted.declaration),
       alertConditions: this.conditions.map((c) => c.declaration),
     };
   }
@@ -407,7 +453,8 @@ export class Outputs {
       levels: [...this.levels],
       fills: this.fills.map((f) => ({ ...f.declaration, colors: f.colors.view(length) })),
       backgrounds: this.backgrounds.map((b) => ({ ...b.declaration, colors: b.colors.view(length) })),
-      barColors: this.barColorSlots.map((colors) => colors.view(length)),
+      barColors: this.barColorSlots.map((painted) => painted.colors.view(length)),
+      barColorShifts: this.barColorSlots.map((painted) => painted.declaration),
       alertConditions: this.conditions.map((c) => ({ ...c.declaration, on: c.on.view(length) })),
       palette: [...this.palette],
       drawings: this.drawingLists.flatMap((list) => list.list()),

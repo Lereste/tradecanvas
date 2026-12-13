@@ -69,13 +69,16 @@ ALMA, `linreg`, the stochastic, MFI, OBV and `sar` give the values of the built-
 ## Colours, fills, backgrounds
 
 - `plot.set(value, color)` gives a bar its own colour; the line's stretch to that bar takes it.
-- `fill(plotA, plotB, { color })` shades between two plots; `.set(color)` gives a bar its own colour. A colour with an alpha of its own (`'#22c55e33'`) keeps it.
+- `fill(plotA, plotB, { color })` shades between two plots; `.set(color)` gives a bar its own colour. A colour with an alpha of its own (`'#22c55e33'`) keeps it. `last: 20` shades the last twenty bars only; `acrossGaps: true` shades across the bars where one of the plots has no value, from the last bar that has both to the next.
 - `bgcolor()` returns a background: `.set(color)` shades the pane behind that bar, behind the candles and the levels.
 - `plot(title, { kind: 'area' })` shades the space down to zero under the line.
-- `barcolor()` returns a handle: `.set(color)` paints that bar's candle, in a script drawn over the prices (`overlay: true`), on a chart of candles or OHLC bars.
+- `plot(title, { kind: 'histogram', base: 50 })` grows the columns from 50, up from it and down from it, in place of zero, and the pane keeps 50 in view; an area with a `base` is shaded to it.
+- `plot(title, { kind: 'dots', join: true })` draws a line through the dots too, broken where a bar has no value.
+- `plot(title, { trackPrice: true })` draws a dotted line across the pane at the plot's last value, in the colour it has there.
+- `barcolor()` returns a handle: `.set(color)` paints that bar's candle, in a script drawn over the prices (`overlay: true`), on a chart of candles or OHLC bars. `barcolor({ offset: -2 })` paints the bar two bars back of the one that says so (a bar past the last has no candle, and is not painted), and `last: 20` only what the last 20 bars say.
 - `candles(title, { color })` draws candles of the script's own, in a pane or over the prices: `.set(open, high, low, close, color)` on each bar (Heikin-Ashi in a pane, a spread's candles). A bar where any of the four is not a number has none; the pane is fitted to the highs and the lows, and its value, in the legend and read by alerts, is the close. It takes `offset` and `last` as a plot does.
 - `plot(title, { offset: 26 })` draws a plot 26 bars on of the bars it is set on, past the last bar too (`-26`: 26 bars back; at most 500 either way). Its value at a bar, in the legend and read by alerts and other indicators, is then the one drawn there, and a fill between two plots goes with the first. `{ last: 20 }` draws only what the last 20 bars set. `shape` and `bgcolor` take both.
-- `shape(title, { text: 'Buy', textColor: '#fff' })` writes words by each mark; `shape: 'labelUp'` and `'labelDown'` are bubbles that hold them. `.set(true, color)` gives a bar's mark its own colour.
+- `shape(title, { text: 'Buy', textColor: '#fff' })` writes words by each mark; `shape: 'labelUp'` and `'labelDown'` are bubbles that hold them. `.set(true, color)` gives a bar's mark its own colour. `size: 16` draws each mark 16 px across (2 to 40), until the viewer sets a size of their own; without it a mark is as wide as the bars allow. `char: 'B'` draws that character as each mark in place of the shape, in the mark's colour and `size` px high (as high as the chart's words without one).
 - `shape(title, { position: 'top' })` marks the top or the bottom of the pane; in a pane of its own, `'aboveBar'` and `'belowBar'` are the top and the bottom.
 
 ## Labels, lines, boxes and tables
@@ -86,10 +89,39 @@ ALMA, `linreg`, the stochastic, MFI, OBV and `sar` give the values of the built-
 - `fill(a, b, { color })` fills the space between two lines, following them.
 - `all('label')` (`'line'`, `'box'`, `'polyline'`, `'lineFill'`, `'table'`) lists the handles of the shapes of a kind still kept, oldest first: those not taken away and not let go past the limit.
 - `table({ position: 'top-right', columns: 2, rows: 3 })` is a table in a place of the pane: `cell(column, row, { text, color, textColor, size, align, width, columnSpan })` sets a cell, `clear()` empties them. It keeps clear of the legend, and of one indicator's tables in one place the last made is shown.
+- A label's and a cell's text is in the chart's face unless it says `font: 'monospace'` (figures line up from line to line), and in `bold` or `italic` when it says so; a box's the same with `textFont`, `textBold` and `textItalic`. `box({ from, to, text, textWrap: true })` breaks its text into lines no wider than the box, at the spaces, and again as a zoom changes its width.
 
 ## Alerts
 
 `alertCondition(title, { message })` in `setup` says a moment (`.set(true)` on the bars it holds). The widget's alert form lists it as "<name>: <title>", and an alert set on it fires as it turns true.
+
+`alert({ title, frequency })` in `setup` is an alert the script sends itself, in words of its own each time: `.send('RSI at ' + value.toFixed(1))` on a bar. It is sent once a bar, the first time the bar asks (`frequency: 'bar'`, unless set), only as the bar closes (`'close'`), or on each tick that asks (`'all'`). The bars loaded send none: an alert is of a tick, or of a bar that came or closed, after them, so bars loaded again say nothing twice. A run tells them: `run.alerts` is what the last `tick`, `next` or `update` sent, each `{ bar, time, message, title? }`, to read after each one and send on (a webhook, a chat, a push). A bar the script stops on sends nothing, words past 4,096 characters are cut, and a bar that sends more than 100 stops the script.
+
+On a chart, each is told with the chart's `indicatorAlert` event, `{ instanceId, id, name, time, message, title?, symbol?, timeframe? }`, once the bars that sent it have run, from a worker too; a `ChartWidget` says it in a toast, and with its alert sound or notification when those are on. The chart tells none with its `alerts` feature off, nor in a replay, nor on a chart type whose bars are not the market's own (Renko and the like run every bar again on each tick, as bars loaded). When many bars come at once (a reconnect's, a backfill's), only the last two tell theirs: the others were never live on this chart. A tick the chart calculates the script again on, such as one that comes with new bars of another symbol the script reads, runs as bars loaded and sends none. Of many told at once, the widget's toast shows the last, and the first three sound or notify. Calculated again for a new theme, other inputs or bars that came late, a script does not send once a bar twice for the live bar, while its symbol and interval stay the same: `new ScriptRun(script, params, { alertsSentAt: before.alertsSentAt })` does that for a run of your own made in another's place.
+
+```ts
+chart.on('indicatorAlert', ({ payload }) => notify(`${payload.name}: ${payload.message}`))
+```
+
+```ts
+// On a server: the script that draws on the chart, following a feed.
+const run = new ScriptRun(rsiAlert, { length: 14 }, { interval: '5m' })
+run.load(await history())
+feed.on('bar', async (bar) => {
+  run.update(bar)   // a tick of the live bar, or a new bar
+  for (const alert of run.alerts) await post(webhook, alert)
+})
+```
+
+## Logs
+
+`log` in `setup` writes lines for whoever is writing the script: `log.info(message)`, `log.warning(message)` and `log.error(message)`, on a bar or in the setup itself. A run keeps each bar's lines as its last run wrote them: the live bar runs again on each tick, and what it writes then takes the place of what it wrote the tick before. The bars loaded write theirs too, and a bar that threw keeps what it wrote on the way. A run holds its latest 1,000 lines, each cut at 4,096 characters. Nothing is drawn of them.
+
+Read them in `run.logs`, each `{ bar, time, level, message }`, oldest first (a line of the setup has `bar: -1`, `SETUP_BAR`, and no time), or on a chart beside the errors, in the indicator's output, from a worker too:
+
+```ts
+const lines = chart.getIndicatorOutput(instanceId)?.meta?.logs ?? []
+```
 
 ## Higher intervals
 
@@ -103,7 +135,7 @@ ALMA, `linreg`, the stochastic, MFI, OBV and `sar` give the values of the built-
 
 ## Levels
 
-`hline(70, { color: '#ef4444', lineStyle: 'solid', title: 'Overbought' })` in `setup` draws a level across the pane in a colour and dash of its own; without a colour it is faint and dashed, as the chart's levels are. The title is not drawn.
+`hline(70, { color: '#ef4444', lineStyle: 'solid', width: 2, title: 'Overbought' })` in `setup` draws a level across the pane in a colour, a dash and a width of its own (1 to 10 px); without a colour it is faint and dashed, as the chart's levels are. The title is not drawn.
 
 ## Limits
 

@@ -140,14 +140,19 @@ run.output.plots[0].values`}</code></pre>
 <h2>Colours, fills and backgrounds</h2>
 <ul>
   <li><code>line.set(value, color)</code> gives a bar its own colour; the line's stretch to that bar takes it.</li>
-  <li><code>fill(plotA, plotB, {'{'} color {'}'})</code> shades between two plots; <code>.set(color)</code> colours one bar's stretch.</li>
+  <li><code>fill(plotA, plotB, {'{'} color {'}'})</code> shades between two plots; <code>.set(color)</code> colours one bar's stretch.
+    <code>last: 20</code> shades the last twenty bars only, and <code>acrossGaps: true</code> goes on across the bars
+    where one of the plots has no value, straight from the last bar that has both to the next, in that bar's colour.</li>
   <li><code>bgcolor()</code> shades the pane behind a bar, behind the candles and the levels.</li>
   <li><code>plot(title, {'{'} kind: 'area' {'}'})</code> shades the space down to zero under the line.</li>
+  <li><code>plot(title, {'{'} kind: 'histogram', base: 50 {'}'})</code> grows the columns from 50, up from it and down from it, in place of zero, and the pane keeps 50 in view; an area with a <code>base</code> is shaded to it.</li>
+  <li><code>plot(title, {'{'} kind: 'dots', join: true {'}'})</code> draws a line through the dots too, broken where a bar has no value.</li>
+  <li><code>plot(title, {'{'} trackPrice: true {'}'})</code> draws a dotted line across the pane at the plot's last value, in the colour it has there.</li>
   <li><code>plot(title, {'{'} offset: 26 {'}'})</code> draws a plot 26 bars on of the bars it is set on, past the last bar too (<code>-26</code>: back; at most 500 either way). Its value at a bar is then the one drawn there. <code>last: 20</code> draws only what the last 20 bars set. <code>shape</code> and <code>bgcolor</code> take both.</li>
-  <li><code>shape(title, {'{'} text: 'Buy' {'}'})</code> writes words by each mark; <code>shape: 'labelUp'</code> and <code>'labelDown'</code> are bubbles that hold them. <code>.set(true, color)</code> gives a bar's mark its own colour.</li>
-  <li><code>barcolor()</code> paints a bar's candle, in a script drawn over the prices, on a chart of candles or OHLC bars.</li>
+  <li><code>shape(title, {'{'} text: 'Buy' {'}'})</code> writes words by each mark; <code>shape: 'labelUp'</code> and <code>'labelDown'</code> are bubbles that hold them. <code>.set(true, color)</code> gives a bar's mark its own colour. <code>size: 16</code> draws each mark 16 px across (2 to 40), until the viewer sets a size of their own; without it a mark is as wide as the bars allow. <code>char: 'B'</code> draws that character as each mark in place of the shape, in the mark's colour, <code>size</code> px high (as high as the chart's words without one); its words go beyond it. A viewer who picks another shape gets the shape.</li>
+  <li><code>barcolor()</code> paints a bar's candle, in a script drawn over the prices, on a chart of candles or OHLC bars. <code>barcolor({'{'} offset: -2 {'}'})</code> paints the bar two bars back of the one that says so (a bar past the last has no candle, and is not painted), and <code>last: 20</code> only what the last 20 bars say.</li>
   <li><code>candles(title)</code> draws candles of the script's own: <code>.set(open, high, low, close, color)</code> on each bar (Heikin-Ashi in a pane, a spread's candles). A bar where any of the four is not a number has none. Its pane is fitted to the highs and the lows, and its value is the close. It takes <code>offset</code> and <code>last</code> as a plot does.</li>
-  <li><code>hline(70, {'{'} color: '#ef4444', lineStyle: 'solid' {'}'})</code> draws a level in a colour and dash of its own; without them it is faint and dashed.</li>
+  <li><code>hline(70, {'{'} color: '#ef4444', lineStyle: 'solid', width: 2 {'}'})</code> draws a level in a colour, a dash and a width of its own (1 to 10 px); without them it is faint, dashed and a pixel wide.</li>
 </ul>
 <pre><code>{`setup({ plot, fill, bgcolor, hline }) {
   const rsi = ta.rsi(14)
@@ -179,11 +184,22 @@ run.output.plots[0].values`}</code></pre>
   keeps what is not said) and <code>clear()</code> empties them. A table keeps clear of the legend, and so does a label
   on the price pane: it goes to the other side of its point, or beside it, or under the legend.
 </p>
+<p>
+  A label's and a cell's text is written in the chart's face unless it says <code>font: 'monospace'</code>, in which
+  figures line up from one line to the next, and in <code>bold</code> or <code>italic</code> when it says so; a
+  box's the same with <code>textFont</code>, <code>textBold</code> and <code>textItalic</code>. A box with
+  <code>textWrap: true</code> breaks its text into lines no wider than itself, at the spaces (a word wider than the
+  box, at its glyphs), and breaks it again as a zoom makes the box wider or narrower.
+</p>
 <pre><code>{`setup({ drawings }) {
   const draw = drawings({ maxLabels: 20 })
   return (bar) => {
     if (bar.close > bar.open * 1.02) {
-      draw.label({ at: { bar: bar.index, value: bar.high }, text: '+2%' })
+      draw.label({ at: { bar: bar.index, value: bar.high }, text: '+2%', bold: true })
+      draw.box({
+        from: { bar: bar.index - 5, value: bar.high }, to: { bar: bar.index, value: bar.low },
+        text: 'Up 2% on the bar', textWrap: true, textFont: 'monospace',
+      })
     }
   }
 }`}</code></pre>
@@ -201,6 +217,89 @@ run.output.plots[0].values`}</code></pre>
   const crossed = alertCondition('Fast crosses up', { message: 'EMA 9 crossed above EMA 21' })
   return (bar) => { crossed.set(cross(fast(bar.close), slow(bar.close))) }
 }`}</code></pre>
+<p>
+  <code>alert({'{'} title, frequency {'}'})</code> in <code>setup</code> is an alert the script sends itself, in
+  words of its own each time: <code>.send(message)</code> on a bar. It is sent once a bar, the first time the bar
+  asks (<code>frequency: 'bar'</code>, unless set), only as the bar closes (<code>'close'</code>), or on each tick
+  that asks (<code>'all'</code>). The bars loaded send none: an alert is of a tick, or of a bar that came or closed,
+  after them. A run without a chart tells them in <code>run.alerts</code>: what its last <code>tick</code>,
+  <code>next</code> or <code>update</code> sent, each with its bar, its time, its message and its title.
+</p>
+<p>
+  On a chart, each is told with the <code>indicatorAlert</code> event once the bars that sent it have run, from a
+  worker too, and <code>ChartWidget</code> says it in a toast (and with its alert sound or notification, when those
+  are on). The chart tells none with its <code>alerts</code> feature off, nor in a replay, nor on a chart type
+  whose bars are not the market's own, such as Renko. A script calculated again (a new theme, other inputs) does not
+  send once a bar twice for the live bar. When many bars come at once (a reconnect's, a backfill's), only the last
+  two tell theirs; a tick the chart calculates the script again on, such as one that comes with new bars of another
+  symbol the script reads, sends none. Of many told at once, the toast shows the last and the first three sound or
+  notify.
+</p>
+<pre><code>{`chart.on('indicatorAlert', ({ payload }) => {
+  // { instanceId, id, name, time, message, title?, symbol?, timeframe? }
+  notify(payload.name + ': ' + payload.message)
+})`}</code></pre>
+<pre><code>{`// On a server: the script that draws on the chart, following a feed.
+const rsiAlert = defineScript({
+  id: 'rsiAlert',
+  name: 'RSI alert',
+  inputs: { length: { default: 14, kind: 'int', min: 1 } },
+  setup({ inputs, plot, alert }) {
+    const rsi = ta.rsi(inputs.length)
+    const line = plot('RSI')
+    const over = alert({ title: 'Overbought', frequency: 'close' })
+    return (bar) => {
+      const value = line.set(rsi(bar.close))
+      if (value > 70) over.send('RSI closed at ' + value.toFixed(1))
+    }
+  },
+})
+
+const run = new ScriptRun(rsiAlert, { length: 14 }, { interval: '5m' })
+run.load(history)
+feed.on('bar', async (bar) => {
+  run.update(bar)   // a tick of the live bar, or a new bar
+  for (const alert of run.alerts) await post(webhook, alert)
+})`}</code></pre>
+
+<h2>Logs</h2>
+<p>
+  <code>log</code> in <code>setup</code> writes lines for whoever is writing the script:
+  <code>log.info(message)</code>, <code>log.warning(message)</code> and <code>log.error(message)</code>, on a bar
+  or in the setup itself. A run keeps each bar's lines as its last run wrote them: the live bar runs again on each
+  tick, and what it writes then takes the place of what it wrote the tick before, so a line is not there once a
+  tick. The bars loaded write theirs too, and a bar that threw keeps what it wrote on the way. A run holds its
+  latest 1,000 lines, each cut at 4,096 characters. Nothing is drawn of them.
+</p>
+<p>
+  Read them in <code>run.logs</code>, each <code>{'{'} bar, time, level, message {'}'}</code>, oldest first; a line
+  of the setup has <code>bar: -1</code> (<code>SETUP_BAR</code>) and no time. On a chart they are in the
+  indicator's output beside its errors, <code>meta.logs</code>, from a worker too: read them when the chart has
+  drawn, or after a tick, and show them where the script is written.
+</p>
+<pre><code>{`const crosses = defineScript({
+  id: 'crosses',
+  name: 'Crosses',
+  overlay: true,
+  inputs: { fast: { default: 9, kind: 'int', min: 1 }, slow: { default: 21, kind: 'int', min: 1 } },
+  setup({ inputs, plot, state, log }) {
+    if (inputs.fast >= inputs.slow) log.warning('fast is not shorter than slow')
+    const fast = ta.ema(inputs.fast)
+    const slow = ta.ema(inputs.slow)
+    const line = plot('Fast')
+    const above = state.var(false)
+    return (bar) => {
+      const f = line.set(fast(bar.close))
+      const s = slow(bar.close)
+      if (f > s !== above.value) log.info((f > s ? 'up' : 'down') + ' at ' + bar.close)
+      above.value = f > s
+    }
+  },
+})
+
+const id = chart.addIndicator('crosses')
+const lines = chart.getIndicatorOutput(id)?.meta?.logs ?? []
+// [{ bar: 212, time: 1767262800000, level: 'info', message: 'up at 101.4' }, …]`}</code></pre>
 
 <h2>Higher intervals and other symbols</h2>
 <p>
@@ -243,7 +342,7 @@ setup({ inputs, plot, request }) {
 }`}</code></pre>
 <p>
   The chart learns which symbols a script reads from its setup, for its inputs, and asks the app for their bars
-  with <code>symbolSeriesRequest</code>, as it does for <a href="/docs/api#comparing-symbols">compare lines</a>; the app gives them
+  with <code>symbolSeriesRequest</code>, as it does for <a href={href('/docs/api#comparing-symbols')}>compare lines</a>; the app gives them
   with <code>chart.setSymbolSeries(symbol, bars)</code>, and again as they change. <code>ChartWidget</code> fetches
   them from its data adapter at the chart's interval. A script reads at most 40 other symbols. Run in a worker, it
   says the symbols it reads once the worker has run it, and the bars go to the worker with the chart's. A symbol's
@@ -395,7 +494,7 @@ try {
   </li>
   <li>
     <code>chart.replaceIndicator</code> puts it in the place of the version drawn before
-    (<a href="/docs/plugins">Plugins</a>), which is drawn till the new one's values are in.
+    (<a href={href('/docs/plugins')}>Plugins</a>), which is drawn till the new one's values are in.
   </li>
   <li>
     <code>{`scriptFromWorkerNow({ id, source, descriptor, spawn })`}</code> is there at once, with the

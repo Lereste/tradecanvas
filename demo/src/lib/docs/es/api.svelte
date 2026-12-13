@@ -1326,6 +1326,12 @@ chart.on('alertTriggered', (e) => {
 })
 // also: 'alertAdd' / 'alertRemove' / 'alertUpdate' (fired on drag)
 
+// An alert an indicator sends itself, in its own words (a script's alert()):
+// no alert is set for it, and none comes with the alerts feature off or in a replay.
+chart.on('indicatorAlert', (e) => {
+  console.log(e.payload.name, e.payload.title, e.payload.message)
+})
+
 // Indicator alerts: bind to an indicator line via channel '<instanceId>:<key>'.
 // In the widget, the alerts panel's source dropdown lists every active line.
 const ema = chart.addIndicator('rsi')
@@ -1341,7 +1347,7 @@ chart.addAlert(70, 'crossingUp', 'RSI overbought', \`\${ema}:rsi\`, 'RSI')`}</co
 })`}</code></pre>
 
 <h3>Interruptores de funciones</h3>
-<p>132 interruptores, todos encendidos hasta que se apagan: un nombre sin punto es una capacidad entera, apagada allí donde aparezca; un nombre con punto es un solo lugar. Cambian mientras el widget funciona. La lista completa y las opciones anteriores a las que equivalen están en <a href={href('/docs/customization')}>Personalización</a>.</p>
+<p>139 interruptores, todos encendidos hasta que se apagan: un nombre sin punto es una capacidad entera, apagada allí donde aparezca; un nombre con punto es un solo lugar. Cambian mientras el widget funciona. La lista completa y las opciones anteriores a las que equivalen están en <a href={href('/docs/customization')}>Personalización</a>.</p>
 <pre><code>{`new ChartWidget(host, { features: { 'toolbar.replay': false, 'sidebar.patterns': false, hotkeys: false } })   // un botón, una sección de dibujo, todos los atajos
 
 widget.setFeatures({ sidebar: false, statusBar: false })

@@ -1217,6 +1217,12 @@ chart.on('alertTriggered', (e) => {
 })
 // also: 'alertAdd' / 'alertRemove' / 'alertUpdate' (fired on drag)
 
+// An alert an indicator sends itself, in its own words (a script's alert()):
+// no alert is set for it, and none comes with the alerts feature off or in a replay.
+chart.on('indicatorAlert', (e) => {
+  console.log(e.payload.name, e.payload.title, e.payload.message)
+})
+
 // Indicator alerts: bind to an indicator line via channel '<instanceId>:<key>'.
 // In the widget, the alerts panel's source dropdown lists every active line.
 const ema = chart.addIndicator('rsi')
@@ -1231,7 +1237,7 @@ chart.addAlert(70, 'crossingUp', 'RSI overbought', \`\${ema}:rsi\`, 'RSI')`}</co
 })`}</code></pre>
 
 <h3>機能スイッチ</h3>
-<p>132 個のスイッチがあり、オフにするまではすべてオンです。ドットのない名前は機能まるごとで、現れるすべての場所でオフになり、ドットのある名前は一か所です。ウィジェットの動作中に切り替えられます。全一覧と対応する従来のオプションは<a href={href('/docs/customization')}>カスタマイズ</a>にあります。</p>
+<p>139 個のスイッチがあり、オフにするまではすべてオンです。ドットのない名前は機能まるごとで、現れるすべての場所でオフになり、ドットのある名前は一か所です。ウィジェットの動作中に切り替えられます。全一覧と対応する従来のオプションは<a href={href('/docs/customization')}>カスタマイズ</a>にあります。</p>
 <pre><code>{`new ChartWidget(host, { features: { 'toolbar.replay': false, 'sidebar.patterns': false, hotkeys: false } })   // ボタン一つ、描画ツールのグループ一つ、すべてのキー操作
 
 widget.setFeatures({ sidebar: false, statusBar: false })

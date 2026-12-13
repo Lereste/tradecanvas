@@ -48,7 +48,7 @@ import type {
   ExecutionConfig,
   CrosshairCursor,
 } from '@tradecanvas/commons';
-import { isValidTimeZone, sessionMinute, symbolTimeZone, tradingDayStart, LayerType, setLocale as setGlobalLocale, computePriceLimits, readSessionPhase, createMarketTheme, priceStepAt, PRICE_AXIS_WIDTH, autoPricePrecision, formatPrice, stepDecimals, priceFormatterFor, fractionTick } from '@tradecanvas/commons';
+import { isValidTimeZone, sessionMinute, symbolTimeZone, tradingDayStart, LayerType, setLocale as setGlobalLocale, computePriceLimits, readSessionPhase, createMarketTheme, priceStepAt, PRICE_AXIS_WIDTH, autoPricePrecision, formatPrice, stepDecimals, priceFormatterFor, fractionTick, priceDecimals } from '@tradecanvas/commons';
 import { CHART_SPACING } from '@tradecanvas/commons';
 import type { BarLayout, ChartDensity, ChartImageOptions, ChartPdfOptions, ChartPrintOptions, ChartSpacing, ChartTypeOptions, DataUpdatePayload, FontConfig, IndicatorId, IndicatorParamsFor, PriceFormatter, PriceFraction, ShapeConfig, TimeFormatter } from '@tradecanvas/commons';
 import type { ResolvedLayout, ChartStyleKey, ChartStyleOverrides, ChartStyleOverridesPatch, IndicatorIntervals, IndicatorStyleConfig, PaneStyle, ResolvedChartStyle, StyleLayer } from '@tradecanvas/commons';
@@ -148,6 +148,8 @@ import { AutoSaveScheduler } from './state/AutoSaveScheduler.js';
 import { isValidBar } from './DataManager.js';
 import { SeriesStore, isWholeBar, type LiveChange } from './SeriesStore.js';
 import { PriceFit, hasVolume } from './model/PriceFit.js';
+import { indicatorAlertPayload, MOST_INDICATOR_ALERTS } from './model/indicatorAlerts.js';
+import type { IndicatorAlert, IndicatorAlertPayload } from '@tradecanvas/commons';
 import { FootprintFeed, barOfTrade, barSpanOf, footprintRowSize } from './model/FootprintFeed.js';
 import { TradeStream } from './model/TradeStream.js';
 import { chartColorsOf, rangeKey, VISIBLE_RANGE_MAX_WAIT_MS, VISIBLE_RANGE_SETTLE_MS, visibleTimesOf } from './model/chartContext.js';
@@ -311,6 +313,9 @@ export class Chart {
   private readonly display: DisplaySeries;
   /** Earliest bar of an `indicatorUpdate` waiting to be emitted; null = none pending. */
   private indicatorUpdateFrom: number | null = null;
+  /** The alerts indicators sent themselves, waiting to be told once the computation that sent them is over. */
+  private indicatorAlertsWaiting: IndicatorAlertPayload[] = [];
+  private indicatorAlertsDue = false;
   /** The indicator panes as drawn: their layout, scales and own styles. */
   private readonly panes: PaneLayout;
   /** Which pane each indicator is drawn in, and who takes a pane over. */
@@ -650,6 +655,8 @@ export class Chart {
     this.indicatorEngine.setBarShape(barShapeOf(options.chartType));
     // A plugin's output that comes later (a worker's, a server's): computed again with the chart's bars, and drawn.
     this.indicatorEngine.onRecompute((instanceId) => this.recomputeIndicator(instanceId));
+    // Alerts an indicator sends itself (a script's `alert()`): told to the chart's listeners.
+    this.indicatorEngine.onAlert((instanceId, alerts) => this.takeIndicatorAlerts(instanceId, alerts));
     this.panes = new PaneLayout(this.layoutManager, this.indicatorEngine, (bounds) => this.crosshairHandler.setReportBounds(bounds));
     this.indicatorPanes = new IndicatorPanes(this.indicatorEngine, this.layoutManager, {
       passStyle: (from, heir) => this.panes.passStyle(from, heir),
@@ -1423,6 +1430,7 @@ export class Chart {
 
   // --- Data ---
 
+  /** Show these bars, oldest first (put in time order when they are not; the last given for a time is kept). */
   setData(data: DataSeries): void {
     this.loadSeries(data, false);
   }
@@ -1566,6 +1574,7 @@ export class Chart {
     return this.history.hasLoader() && this.history.hasMore();
   }
 
+  /** Whether a page of older bars is being loaded now. */
   isLoadingHistory(): boolean {
     return this.history.isLoading();
   }
@@ -1618,20 +1627,27 @@ export class Chart {
    * they do `setCurrentPrice` and a connected stream. Sends `dataUpdate`
    * (`{ kind: 'bars', length }`), before the alerts it sets off. A bar the
    * chart can't take (a price that isn't a number, below zero, a high under
-   * its low) is left out, price and all.
+   * its low) is left out, price and all. A bar is placed by its time: one at
+   * the last bar's time is that bar again, an older one is left out (correct
+   * an older bar with `updateBar`).
    */
   appendBar(bar: OHLCBar): void {
     if (!isValidBar(bar)) return;
     const write = this.series.append(bar);
+    if (write.to === 'none') return;
     if (write.to !== 'shown') {
       this.takeLivePrice(bar.close);
       if (write.to === 'hidden') this.scheduleRender();
       return;
     }
+    this.showNewBar(write.before, bar);
+  }
+
+  /** A bar the host gave onto the bars shown: a new one, or the last again. */
+  private showNewBar(before: number, bar: OHLCBar): void {
     // Follow the live edge only if the view is already there — browsing
     // history shouldn't be yanked back to the end on every new bar.
     const follow = this.autoScrollOnNewBar && this.viewport.isAtEnd();
-    const before = write.before;
     const data = this.series.bars();
     this.crosshairHandler.setData(data);
     // Re-finalise the bar that just closed (its last tick may differ from the
@@ -1649,13 +1665,16 @@ export class Chart {
   /**
    * Several new bars at once (a catch-up after a reconnect), the indicators
    * computed once. The last bar's close is the live price, as with
-   * `appendBar`; one `dataUpdate` for them all.
+   * `appendBar`; one `dataUpdate` for them all. Each is placed by its time,
+   * as `appendBar` places one: those older than the bar before them are left out.
    */
   appendBars(bars: OHLCBar[]): void {
     bars = bars.filter(isValidBar);
     if (bars.length === 0) return;
-    const price = bars[bars.length - 1].close;
     const write = this.series.appendMany(bars);
+    // The live price is the last bar taken: each older than the one before is no price now.
+    if (!write.last) return;
+    const price = write.last.close;
     if (write.shown === 0) {
       this.takeLivePrice(price);
       if (!write.aside) this.scheduleRender();
@@ -1678,11 +1697,18 @@ export class Chart {
    * The forming bar again, with its latest values (same `time` as the last
    * bar). Its close is the live price: the price line, the orders' P&L and
    * the alerts follow it. A tick sends no `dataUpdate`; `indicatorUpdate`
-   * says the indicators moved. A bar the chart can't take is left out.
+   * says the indicators moved. A bar the chart can't take is left out. A bar
+   * after the last is a new bar, as `appendBar` takes it; an older one is
+   * left out.
    */
   updateLastBar(bar: OHLCBar): void {
     if (!isValidBar(bar)) return;
     const write = this.series.updateLast(bar);
+    if (write.to === 'none') return;
+    if (write.to === 'shown' && this.series.bars().length !== write.before) {
+      this.showNewBar(write.before, bar);
+      return;
+    }
     if (write.to !== 'shown') {
       this.takeLivePrice(bar.close);
       if (write.to === 'hidden') this.scheduleRender();
@@ -1797,6 +1823,7 @@ export class Chart {
     return this.options.chartType ?? 'candlestick';
   }
 
+  /** Draw the bars as another type (`'candlestick'`, `'line'`, `'renko'`…, or a registered one). */
   setChartType(type: ChartType | (string & {})): void {
     const previous = this.options.chartType ?? 'candlestick';
     this.options.chartType = type as ChartType;
@@ -1862,6 +1889,7 @@ export class Chart {
     this.markStateChanged();
   }
 
+  /** The chart types' settings (`setChartTypeOptions`): box sizes, line styles and the like. */
   getChartTypeOptions(): ChartTypeOptions {
     return readChartTypeOptions(this.chartTypeOptions);
   }
@@ -1879,6 +1907,7 @@ export class Chart {
     this.markStateChanged();
   }
 
+  /** Whether the bars outside the regular session are shown (`setExtendedHours`). */
   isExtendedHoursVisible(): boolean {
     return this.extendedHours;
   }
@@ -1919,6 +1948,7 @@ export class Chart {
     this.engine.requestRender();
   }
 
+  /** The theme's shapes: the corner radius of tags and badges (a copy). */
   getShapes(): ShapeConfig {
     return { ...this.themeManager.getTheme().shape };
   }
@@ -1963,6 +1993,7 @@ export class Chart {
     this.updateViewportAndRender();
   }
 
+  /** How the bars are laid out: `'golden'` or `'classic'` (`setBarLayout`). */
   getBarLayout(): BarLayout {
     return this.viewport.getBarLayout();
   }
@@ -1984,6 +2015,7 @@ export class Chart {
     this.updateViewportAndRender();
   }
 
+  /** How much room the chart leaves around its bars: `'comfortable'` or `'compact'`. */
   getDensity(): ChartDensity {
     return this.density;
   }
@@ -1995,6 +2027,7 @@ export class Chart {
     this.engine.requestRender();
   }
 
+  /** Whether the price series is drawn (`setMainSeriesVisible`). */
   isMainSeriesVisible(): boolean {
     return this.mainSeriesVisible;
   }
@@ -2005,6 +2038,7 @@ export class Chart {
     this.engine.requestRender();
   }
 
+  /** Whether the highest high and lowest low on screen are marked (`setHighLowLines`). */
   isHighLowLinesVisible(): boolean {
     return this.priceLines.isHighLowVisible();
   }
@@ -2042,6 +2076,7 @@ export class Chart {
     this.quotedAs = null;
   }
 
+  /** The best bid and ask marked on the chart, or null (`setBidAsk`, or the feed's quotes). */
   getBidAsk(): BidAsk | null {
     return this.priceLines.getBidAsk();
   }
@@ -2105,6 +2140,41 @@ export class Chart {
     this.symbolSeries.set(symbol, bars);
     this.symbolRequests.given(symbol);
     this.computeReaders(this.symbolRequests.readersOf(symbol));
+  }
+
+  /**
+   * Alerts an indicator sent itself: told with `indicatorAlert`, one each,
+   * once the computation that sent them is over (it may run in a frame).
+   * Those of a replay's bars are not of the market, and are not told.
+   */
+  private takeIndicatorAlerts(instanceId: string, alerts: readonly IndicatorAlert[]): void {
+    if (this.disposed || !this.features.alerts || this.replaySession) return;
+    const found = this.getActiveIndicators().find((indicator) => indicator.instanceId === instanceId);
+    if (!found) return;
+    const { id, descriptor } = found;
+    // Past the most taken at once, the latest are the ones kept.
+    for (const alert of alerts.slice(-MOST_INDICATOR_ALERTS)) {
+      const payload = indicatorAlertPayload(alert, { instanceId, id, name: descriptor.name });
+      if (payload) this.indicatorAlertsWaiting.push(payload);
+    }
+    if (this.indicatorAlertsWaiting.length === 0 || this.indicatorAlertsDue) return;
+    this.indicatorAlertsDue = true;
+    queueMicrotask(() => this.tellIndicatorAlerts());
+  }
+
+  private tellIndicatorAlerts(): void {
+    this.indicatorAlertsDue = false;
+    const waiting = this.indicatorAlertsWaiting;
+    this.indicatorAlertsWaiting = [];
+    // What changed since they were sent holds for them too: the chart gone, its alerts off, a replay begun.
+    if (this.disposed || !this.features.alerts || this.replaySession) return;
+    const symbol = this.tradedSymbol || undefined;
+    const timeframe = this.announcedTimeframe ?? undefined;
+    for (const alert of waiting) {
+      // One of an indicator taken off meanwhile is of nothing on the chart.
+      if (!this.indicatorEngine.getIndicatorConfig(alert.instanceId)) continue;
+      this.eventBus.emit('indicatorAlert', { ...alert, ...(symbol ? { symbol } : {}), ...(timeframe ? { timeframe } : {}) });
+    }
   }
 
   /** An indicator whose plugin's output came in later: computed again, with those that read it, and drawn. */
@@ -2187,12 +2257,32 @@ export class Chart {
     this.updateViewportAndRender();
   }
 
-  /** How many bars the indicators had when the chart last looked for symbols they named as they ran. */
+  /** How many bars the chart had when it last looked for symbols the indicators named as they ran (bars, not Renko bricks: what the writes compare). */
   private namedOnBars = -1;
+  /** A look for symbols named waiting for the indicators put off to be computed. */
+  private namesDue = false;
+
+  /**
+   * `requestNamedSymbols` once the indicators put off are computed: after
+   * what is running now, once for all the frames that came with it. The
+   * symbols are known only once a script has run on the new bar.
+   */
+  private askNamedSymbolsSoon(): void {
+    // No indicator that names symbols: nothing to look for, and the computation waits for the frame (or the worker).
+    if (this.namesDue || !this.indicatorEngine.hasSymbolNamers()) return;
+    this.namesDue = true;
+    queueMicrotask(() => {
+      this.namesDue = false;
+      if (this.disposed) return;
+      // The computation put off, run now as a read would run it: the frame then finds it done.
+      this.indicatorEngine.flush();
+      this.requestNamedSymbols();
+    });
+  }
 
   /** Ask once for each symbol an indicator named as it was computed (`request.bySymbol`) that the chart hasn't got. */
   private requestNamedSymbols(): void {
-    this.namedOnBars = this.indicatorBars().length;
+    this.namedOnBars = this.series.bars().length;
     for (const symbol of this.symbolRequests.toAskAll()) this.eventBus.emit('symbolSeriesRequest', { symbol });
   }
 
@@ -2257,6 +2347,7 @@ export class Chart {
     return true;
   }
 
+  /** The price scale an overlay indicator is read against: `'left'` or `'right'`. */
   getIndicatorScale(instanceId: string): OverlayScale {
     return this.indicatorEngine.getIndicatorConfig(instanceId)?.scale === 'left' ? 'left' : 'right';
   }
@@ -2461,6 +2552,7 @@ export class Chart {
     if (this.features.alerts && onLines && last && !this.replaySession) this.checkAlerts(last.close);
   }
 
+  /** Add an indicator of your own (a plugin), to be added by its id. */
   registerIndicator(plugin: IndicatorPlugin): void {
     this.pluginManager.registerIndicator(plugin);
   }
@@ -2540,12 +2632,14 @@ export class Chart {
 
   // --- Panel layout ---
 
+  /** Move an indicator's pane: `'top'` or `'bottom'` of the stack (`'left'`, `'right'` beside the chart). */
   setPanelPosition(instanceId: string, position: PanelPosition): void {
     this.layoutManager.setPanelPosition(instanceId, position);
     this.updateViewportAndRender();
     this.eventBus.emit('indicatorChange', { instanceId, change: 'pane' });
   }
 
+  /** An indicator pane's size in px (its height, or its width beside the chart), within the room there is. */
   setPanelSize(instanceId: string, size: number): void {
     this.layoutManager.setPanelSize(instanceId, size);
     this.updateViewportAndRender();
@@ -2607,6 +2701,7 @@ export class Chart {
     return this.indicatorHistory.record(subject, () => this.paneChange(subject, 'maximized', () => this.layoutManager.setMaximizedPanel(pane)));
   }
 
+  /** The indicator pane maximised now (its instance id), or null. */
   getMaximizedPane(): string | null {
     return this.layoutManager.getMaximizedPanel();
   }
@@ -2664,6 +2759,7 @@ export class Chart {
     this.updateViewportAndRender();
   }
 
+  /** Whether each indicator line's latest value is tagged on its axis (`setIndicatorValueLabelsVisible`). */
   isIndicatorValueLabelsVisible(): boolean {
     return this.features.indicatorValueLabels;
   }
@@ -2675,6 +2771,7 @@ export class Chart {
     this.engine.requestRender();
   }
 
+  /** Whether the price axis tags are moved apart where they would cover one another (`alignAxisLabels`). */
   isAxisLabelsAligned(): boolean {
     return this.features.alignAxisLabels;
   }
@@ -2686,6 +2783,7 @@ export class Chart {
     this.engine.requestRender();
   }
 
+  /** Whether a selected drawing's span is marked on the axes (`setDrawingAxisSpansVisible`). */
   isDrawingAxisSpansVisible(): boolean {
     return this.features.drawingAxisSpans;
   }
@@ -2832,6 +2930,7 @@ export class Chart {
 
   // --- Drawing tools ---
 
+  /** Pick a drawing tool to draw with the pointer; null puts it down. */
   setDrawingTool(type: DrawingToolType | null): void {
     if (!this.features.drawings) return;
     // If whitelist is set, check it
@@ -2841,6 +2940,7 @@ export class Chart {
     this.drawingManager.setActiveTool(type);
   }
 
+  /** The drawing tool picked now, or null. */
   getDrawingTool(): DrawingToolType | null {
     return this.drawingManager.getActiveTool();
   }
@@ -2850,6 +2950,7 @@ export class Chart {
     this.drawingManager.setStayInDrawingMode(enabled);
   }
 
+  /** Whether the drawing tool stays picked after each drawing (`setStayInDrawingMode`). */
   isStayInDrawingMode(): boolean {
     return this.drawingManager.isStayInDrawingMode();
   }
@@ -2873,14 +2974,17 @@ export class Chart {
     return this.features.drawings !== false && this.drawingManager.canPaste();
   }
 
+  /** The style new drawings start with: colour, width, line style. */
   setDrawingStyle(style: Partial<DrawingStyle>): void {
     this.drawingManager.setStyle(style);
   }
 
+  /** The style new drawings start with. */
   getDrawingStyle(): DrawingStyle {
     return this.drawingManager.getActiveStyle();
   }
 
+  /** The selected drawing's id (the primary one when several are), or null. */
   getSelectedDrawingId(): string | null {
     return this.drawingManager.getSelectedDrawingId();
   }
@@ -2890,6 +2994,7 @@ export class Chart {
     return this.drawingManager.setSelectedDrawingStyle(style, id);
   }
 
+  /** Every drawing on the chart, as saved. */
   getDrawings(): DrawingState[] {
     return this.drawingManager.getDrawings();
   }
@@ -2944,6 +3049,7 @@ export class Chart {
     return this.addDrawing({ type: 'fibRetracement', anchors: [swing[0], swing[1]] });
   }
 
+  /** Take a drawing off, by its id. */
   removeDrawing(id: string): void {
     this.drawingManager.removeDrawing(id);
   }
@@ -3079,14 +3185,17 @@ export class Chart {
     this.drawingManager.setToolDefaults(type, options);
   }
 
+  /** The options a new drawing of `type` starts with, as `setDrawingToolDefaults` set them (empty: the tool's own). */
   getDrawingToolDefaults(type: DrawingToolType): DrawingOptions {
     return this.drawingManager.getToolDefaults(type);
   }
 
+  /** Hide a drawing, or show it again (it stays, and is saved). */
   setDrawingVisible(id: string, visible: boolean): void {
     this.drawingManager.setDrawingVisible(id, visible);
   }
 
+  /** Lock a drawing so the pointer cannot move or change it, or unlock it. */
   setDrawingLocked(id: string, locked: boolean): void {
     this.drawingManager.setDrawingLocked(id, locked);
   }
@@ -3101,22 +3210,26 @@ export class Chart {
     this.drawingManager.setDrawingsLocked(ids, locked);
   }
 
+  /** Take every drawing off, and the alerts on them. */
   clearDrawings(): void {
     this.drawingManager.clearDrawings();
     this.dropOrphanDrawingAlerts();
   }
 
+  /** Add a drawing tool of your own (a plugin). */
   registerDrawingTool(plugin: DrawingPlugin): void {
     this.drawingManager.register(plugin);
   }
 
   // --- Undo/Redo ---
 
+  /** Undo the last step: a change to the drawings or the indicators. False when there was none (or `features.drawingUndoRedo` is off). */
   undo(): boolean {
     if (!this.features.drawingUndoRedo) return false;
     return this.drawingManager.undo();
   }
 
+  /** Redo the last change undone. False when there was none. */
   redo(): boolean {
     if (!this.features.drawingUndoRedo) return false;
     return this.drawingManager.redo();
@@ -3129,6 +3242,7 @@ export class Chart {
     return ok;
   }
 
+  /** Whether there is a step (drawings or indicators) to undo, and one to redo. */
   getUndoRedoState(): { canUndo: boolean; canRedo: boolean } {
     return this.undoRedoManager.getState();
   }
@@ -3174,6 +3288,7 @@ export class Chart {
     this.drawingManager.setMagnetMode(!on ? 'none' : mode === 'strong' ? 'strong' : 'magnet');
   }
 
+  /** How drawings snap to the bars' prices: `'off'`, `'weak'` or `'strong'`. */
   getDrawingMagnetMode(): 'off' | 'weak' | 'strong' {
     const mode = this.drawingManager.getMagnetMode();
     return mode === 'none' ? 'off' : mode === 'strong' ? 'strong' : 'weak';
@@ -3225,6 +3340,7 @@ export class Chart {
     this.drawingManager.setEraser(on && this.features.drawings);
   }
 
+  /** Whether the eraser is on: a click takes a drawing off. */
   isEraserMode(): boolean {
     return this.drawingManager.isEraser();
   }
@@ -3244,6 +3360,7 @@ export class Chart {
     this.eventBus.emit('toolModeChange', { zoomArea: on });
   }
 
+  /** Whether the zoom-area tool is on: a box dragged zooms to its bars. */
   isZoomAreaMode(): boolean {
     return this.zoomAreaMode;
   }
@@ -3256,24 +3373,29 @@ export class Chart {
 
   // --- Bulk drawing operations ---
 
+  /** Lock every drawing: none can be moved or changed with the pointer until unlocked. */
   lockAllDrawings(): void {
     this.drawingManager.lockAllDrawings();
   }
 
+  /** Unlock every drawing. */
   unlockAllDrawings(): void {
     this.drawingManager.unlockAllDrawings();
   }
 
+  /** Hide every drawing (they stay, and are saved). */
   hideAllDrawings(): void {
     this.drawingManager.hideAllDrawings();
   }
 
+  /** Show every drawing hidden. */
   showAllDrawings(): void {
     this.drawingManager.showAllDrawings();
   }
 
   // --- Drawing duplication ---
 
+  /** Copy a drawing (by id, else the selected one) beside it. The copy's id, or null when there is none to copy. */
   duplicateDrawing(id?: string): string | null {
     const targetId = id ?? this.drawingManager.getSelectedDrawingId();
     if (!targetId) return null;
@@ -3364,6 +3486,7 @@ export class Chart {
     this.autoSaveScheduler.enable(key, delayMs);
   }
 
+  /** Stop the saving `setAutoSave` started. */
   disableAutoSave(): void {
     this.autoSaveScheduler.disable();
   }
@@ -3384,10 +3507,12 @@ export class Chart {
 
   // --- Indicator introspection ---
 
+  /** Every indicator that can be added: built in and registered, with its descriptor. */
   getAvailableIndicators(): IndicatorDescriptor[] {
     return this.indicatorEngine.getAvailableIndicators();
   }
 
+  /** An indicator's default inputs by its id (`'rsi'`), or null for an id not known. */
   getIndicatorInputs(id: string): { id: string; params: Record<string, unknown> } | null {
     const indicators = this.indicatorEngine.getAvailableIndicators();
     const desc = indicators.find(i => i.id === id);
@@ -3497,9 +3622,13 @@ export class Chart {
    * Say which symbol the chart's bars are of, where they are set by hand
    * (`setData`); a stream names its own. The chart then draws that symbol's
    * orders, positions and fills, keeps those that name another, and names it
-   * on the orders it asks for. `''` takes it back: everything is drawn.
+   * on the orders it asks for. `''` takes it back: everything is drawn. A
+   * session phase said goes with the symbol it was said for: another symbol
+   * starts with none, so set the symbol first, then its phase.
    */
   setSymbol(symbol: string): void {
+    // The phase said was the last symbol's; said while the bars had no name, it is this one's.
+    if (symbol !== this.tradedSymbol && this.tradedSymbol !== '') this.setSessionPhase(null);
     this.showTradingOf(symbol);
     this.tellIndicatorsSymbol(true);
   }
@@ -3556,6 +3685,7 @@ export class Chart {
     return this.features.trading ? this.tradingManager.getBracket() : null;
   }
 
+  /** Drop the bracket being placed. */
   cancelBracket(): void {
     if (this.features.trading) this.tradingManager.cancelBracket();
   }
@@ -3600,6 +3730,7 @@ export class Chart {
     this.positionGuard = guard;
   }
 
+  /** Whether a bracket (entry, stop, target) is being placed on the chart now. */
   isBracketActive(): boolean {
     return this.features.trading && this.tradingManager.isBracketActive();
   }
@@ -3620,15 +3751,18 @@ export class Chart {
     return true;
   }
 
+  /** Drop the order draft being placed. */
   cancelOrderDraft(): void {
     if (this.features.trading) this.tradingManager.cancelOrderDraft();
   }
 
+  /** Send the order draft as an order (`orderPlace`). False when there is none, or the order gate holds it. */
   confirmOrderDraft(): boolean {
     if (!this.features.trading || (this.orderGate && !this.orderGate())) return false;
     return this.tradingManager.confirmOrderDraft();
   }
 
+  /** Whether an order draft is being placed on the chart now. */
   isOrderDraftActive(): boolean {
     return this.features.trading && this.tradingManager.isOrderDraftActive();
   }
@@ -3906,10 +4040,12 @@ export class Chart {
     return formatTooltipTime(time, this.displayTz, barTimeStepMs(times), this.numberLocale, unit, this.getExchangeTimeZone());
   }
 
+  /** The order book overlay's settings (`setDepthOverlay`). */
   getDepthOverlay(): import('@tradecanvas/commons').DepthOverlayConfig {
     return this.depthLayer.getConfig();
   }
 
+  /** The latest price, from your own feed: the price line, and what orders and alerts are checked against. */
   setCurrentPrice(price: number, _pulseColor?: string): void {
     this.followLivePrice(price);
     if (this.replaySession) {
@@ -3980,6 +4116,7 @@ export class Chart {
     checkAlerts(this.alertManager, { price, barTime: live.length > 0 ? live[live.length - 1].time : null, lines });
   }
 
+  /** The trading layer's settings: colours, quantities, what may be dragged. */
   setTradingConfig(config: Partial<TradingConfig>): void {
     if (!this.features.trading) return;
     this.tradingManager.setConfig(config);
@@ -4005,6 +4142,8 @@ export class Chart {
    * Throws when the config has both an adapter and a feed, or neither.
    */
   async connect(options: StreamConfig): Promise<void> {
+    // A destroyed chart connects to nothing: no one would disconnect it.
+    if (this.disposed) return;
     // One adapter for the whole connection: a feed's is made once, here.
     const config: StreamConfig & { adapter: DataAdapter } = { ...options, adapter: streamAdapterOf(options), feed: undefined };
     if (!servesTimeframe(config.adapter, config.timeframe)) {
@@ -4049,7 +4188,7 @@ export class Chart {
     this.streamManager.on('barClose', (bar) => {
       this.feedToldAt = Date.now();
       if (!isValidBar(bar)) return;
-      const write = this.series.placeStreamBar(bar);
+      const write = this.series.placeBar(bar);
       if (write.to === 'none') {
         this.updateBar(bar);
         return;
@@ -4077,7 +4216,7 @@ export class Chart {
     this.streamManager.on('barUpdate', (bar) => {
       this.feedToldAt = Date.now();
       if (!isValidBar(bar)) return;
-      const write = this.series.placeStreamBar(bar);
+      const write = this.series.placeBar(bar);
       // A frame of a bar older than the last is stale: it moves nothing, the price line included.
       if (write.to === 'none') return;
       if (!this.replaySession) this.currentPriceLine.setPrice(bar.close);
@@ -4350,6 +4489,8 @@ export class Chart {
     if (!this.features.trading) {
       throw new Error('connectExecution requires features.trading to be enabled');
     }
+    // A disposed chart would hold the broker's connection with nothing left to close it.
+    if (this.disposed) return;
     this.disconnectExecution();
     // Another broker's orders are what is there, not orders placed now.
     this.activity.rebase();
@@ -4447,6 +4588,7 @@ export class Chart {
     this.tradingManager.setHidden(!visible);
   }
 
+  /** Whether orders and positions are drawn (`setTradingVisible`). */
   isTradingVisible(): boolean {
     return !this.tradingManager.isHidden();
   }
@@ -4461,6 +4603,7 @@ export class Chart {
     this.tradingManager.setLocked(locked);
   }
 
+  /** Whether orders and positions are locked against the pointer (`setTradingLocked`). */
   isTradingLocked(): boolean {
     return this.tradingManager.isLocked();
   }
@@ -4470,16 +4613,18 @@ export class Chart {
     return this.executionAdapter;
   }
 
-  /** Ignored (stays hidden) when `features.barCountdown` is false. */
+  /** Show the time left in the forming bar, under the last price's tag. Ignored (stays hidden) when `features.barCountdown` is false. */
   setBarCountdownVisible(visible: boolean): void {
     this.barCountdown.setVisible(visible && this.features.barCountdown);
     this.engine.requestRender(LayerType.Hover);
   }
 
+  /** Whether the time left in the forming bar is shown (`setBarCountdownVisible`). */
   isBarCountdownVisible(): boolean {
     return this.barCountdown.isVisible();
   }
 
+  /** Draw a line where each session or day starts. */
   setSessionBreaksVisible(visible: boolean): void {
     this.sessionBreaks.setVisible(visible);
     this.engine.requestRender(LayerType.Background);
@@ -4487,7 +4632,7 @@ export class Chart {
 
   // --- Compare symbols ---
 
-  /** Does nothing when `features.compareSymbols` is false. */
+  /** Draw another series' bars over the chart as a line, under `id`. Does nothing when `features.compareSymbols` is false. */
   addCompareSymbol(id: string, label: string, data: DataSeries, color: string): void {
     if (!this.features.compareSymbols) return;
     this.compareRenderer.addSymbol({ id, label, data, color, visible: true });
@@ -4496,18 +4641,21 @@ export class Chart {
     this.eventBus.emit('compareChange', { id, change: 'add' });
   }
 
+  /** Take a compare line off, by the id `addCompareSymbol` gave. */
   removeCompareSymbol(id: string): void {
     this.compareRenderer.removeSymbol(id);
     this.updateViewportAndRender();
     this.eventBus.emit('compareChange', { id, change: 'remove' });
   }
 
+  /** Give a compare line new bars (by the id `addCompareSymbol` gave). */
   updateCompareData(id: string, data: DataSeries): void {
     this.compareRenderer.setSymbolData(id, data);
     this.updateViewportAndRender();
     this.eventBus.emit('compareChange', { id, change: 'data' });
   }
 
+  /** How compare lines are scaled: `'percent'` from the first bar on screen, or `'absolute'` prices. */
   setCompareMode(mode: 'percent' | 'absolute'): void {
     this.compareRenderer.setMode(mode);
     this.updateViewportAndRender();
@@ -4567,6 +4715,7 @@ export class Chart {
     this.updateViewportAndRender();
   }
 
+  /** Whether the price scale is logarithmic. */
   isLogScale(): boolean {
     return this.viewport.isLogScale();
   }
@@ -4577,6 +4726,7 @@ export class Chart {
     this.updateViewportAndRender();
   }
 
+  /** Whether the price scale is upside down. */
   isInvertScale(): boolean {
     return this.viewport.isInvertScale();
   }
@@ -4592,29 +4742,35 @@ export class Chart {
     this.updateViewportAndRender();
   }
 
+  /** The price scale's mode: `'regular'`, `'logarithmic'`, `'percentage'` or `'indexedTo100'`. */
   getScaleMode(): import('@tradecanvas/commons').PriceScaleMode {
     return this.viewport.getScaleMode();
   }
 
+  /** The session break lines' colour, style and width. */
   setSessionBreaksConfig(config: { color?: string; lineStyle?: 'solid' | 'dashed' | 'dotted'; lineWidth?: number }): void {
     this.sessionBreaks.setConfig(config);
     this.engine.requestRender(LayerType.Background);
   }
 
+  /** The stream's connection state: `'connected'`, `'connecting'`, `'reconnecting'`, `'disconnected'` or `'error'`. */
   getConnectionState(): ConnectionState {
     return this.streamManager?.getConnectionState() ?? 'disconnected';
   }
 
+  /** The stream's connection: its state, its latency, its retries, when it last heard from the feed, and its error. */
   getConnectionInfo(): ConnectionInfo {
     return this.streamManager?.getConnectionInfo() ?? { state: 'disconnected' };
   }
 
+  /** Follow new bars to the right edge while the view is there (on by default); off keeps the view still. */
   setAutoScroll(enabled: boolean): void {
     this.autoScrollOnNewBar = enabled;
   }
 
   // --- Viewport ---
 
+  /** Scroll so the first bar at or after `timestamp` is in view. */
   scrollTo(timestamp: number): void {
     const data = this.series.bars();
     for (let i = 0; i < data.length; i++) {
@@ -4669,6 +4825,7 @@ export class Chart {
     this.updateViewportAndRender();
   }
 
+  /** Scroll to the newest bar. */
   scrollToEnd(): void {
     this.viewport.scrollToEnd();
     this.updateViewportAndRender();
@@ -4716,6 +4873,7 @@ export class Chart {
     this.setPaused('host', true);
   }
 
+  /** Draw again after `suspend()`, with what changed meanwhile. */
   resume(): void {
     this.setPaused('host', false);
   }
@@ -4785,6 +4943,7 @@ export class Chart {
     this.interactionManager.setPageScroll(on);
   }
 
+  /** Whether the wheel scrolls the page rather than zooming the chart (`pageScroll`). */
   getPageScroll(): boolean {
     return this.options.pageScroll ?? false;
   }
@@ -4797,6 +4956,7 @@ export class Chart {
     this.engine.dprManager.setMaxPixelRatio(max);
   }
 
+  /** The most device pixels per CSS pixel the chart draws at (`setMaxPixelRatio`). */
   getMaxPixelRatio(): number {
     return this.engine.dprManager.getMaxPixelRatio();
   }
@@ -4810,6 +4970,7 @@ export class Chart {
     this.updateViewportAndRender();
   }
 
+  /** The narrowest a bar and its gap can be, in px: how far the chart zooms out. */
   getMinBarUnit(): number {
     return this.viewport.getMinBarUnit();
   }
@@ -4820,12 +4981,14 @@ export class Chart {
     this.updateViewportAndRender();
   }
 
+  /** Zoom in a step, about the middle of the plot. */
   zoomIn(): void {
     const chartWidth = this.viewport.getState().chartRect.width;
     this.viewport.zoom(0.2, chartWidth / 2);
     this.updateViewportAndRender();
   }
 
+  /** Zoom out a step, about the middle of the plot. */
   zoomOut(): void {
     const chartWidth = this.viewport.getState().chartRect.width;
     this.viewport.zoom(-0.2, chartWidth / 2);
@@ -4847,24 +5010,29 @@ export class Chart {
 
   // --- Events ---
 
+  /** Listen to a chart event; the payload is `e.payload`. Every event: references/events.md. */
   on<K extends ChartEventType>(type: K, handler: (event: ChartEvent<K extends keyof ChartEventMap ? ChartEventMap[K] : unknown>) => void): void {
     this.eventBus.on(type, handler as (event: ChartEvent) => void);
   }
 
+  /** Stop listening: the same event and handler given to `on`. */
   off<K extends ChartEventType>(type: K, handler: (event: ChartEvent<K extends keyof ChartEventMap ? ChartEventMap[K] : unknown>) => void): void {
     this.eventBus.off(type, handler as (event: ChartEvent) => void);
   }
 
+  /** Send the chart's events to a Tauri app's backend too. */
   enableTauriBridge(options?: Partial<TauriBridgeOptions>): void {
     this.eventBus.enableTauriBridge({ enabled: true, ...options });
   }
 
+  /** Stop sending the chart's events to Tauri. */
   disableTauriBridge(): void {
     this.eventBus.disableTauriBridge();
   }
 
   // --- Theme ---
 
+  /** The chart's colours: `'dark'`, `'light'`, or a whole theme. */
   setTheme(themeOrName: ThemeName | Theme): void {
     this.themeManager.setTheme(themeOrName);
     this.syncRenderContext();
@@ -4963,6 +5131,7 @@ export class Chart {
 
   // --- Watermark ---
 
+  /** Write `text` large behind the bars (`''`: none). */
   setWatermark(text: string, opts?: { color?: string; fontSize?: number }): void {
     this.watermark.setConfig({ text, ...opts });
     this.engine.requestRender(LayerType.Background);
@@ -4990,17 +5159,20 @@ export class Chart {
     this.priceFit.hold();
   }
 
+  /** Whether the price scale fits the bars on screen by itself (`setAutoScale`; off once the scale is dragged). */
   isAutoScale(): boolean {
     return this.priceFit.isAuto();
   }
 
   // --- Crosshair ---
 
+  /** How the crosshair follows the pointer: `'normal'`, `'magnet'` (to the bar's prices) or `'hidden'`. */
   setCrosshairMode(mode: 'normal' | 'magnet' | 'hidden'): void {
     this.crosshairHandler.setMode(mode);
     this.engine.requestRender(LayerType.Hover);
   }
 
+  /** How the crosshair follows the pointer: `'normal'`, `'magnet'` or `'hidden'`. */
   getCrosshairMode(): string {
     return this.crosshairHandler.getMode();
   }
@@ -5019,6 +5191,7 @@ export class Chart {
     this.eventBus.emit('crosshairCursorChange', { cursor });
   }
 
+  /** The pointer's look over the chart (`setCrosshairCursor`). */
   getCrosshairCursor(): CrosshairCursor {
     return this.crosshairHandler.getCursor();
   }
@@ -5030,6 +5203,7 @@ export class Chart {
     this.interactionManager.setIdleCursor(idleCssCursor(this.crosshairHandler.getCursor(), color, theme.background));
   }
 
+  /** Put the crosshair at a point in the chart's pixels, as the pointer would; null takes it away. */
   setCrosshairPosition(point: { x: number; y: number } | null): void {
     if (point) {
       this.crosshairHandler.onPointerMove(point);
@@ -5078,23 +5252,27 @@ export class Chart {
     });
   }
 
+  /** The bars shown, oldest first. The chart keeps this array: read it, do not change it. */
   getData(): DataSeries {
     return this.series.bars();
   }
 
   // --- Grid ---
 
+  /** Draw the grid lines, or not. */
   setGridVisible(visible: boolean): void {
     this.gridRenderer.setVisible(visible);
     this.engine.requestRender(LayerType.Background);
   }
 
+  /** Whether the grid lines are drawn. */
   isGridVisible(): boolean {
     return this.gridRenderer.isVisible();
   }
 
   // --- Volume ---
 
+  /** Draw the volume bars under the price, or not. */
   setVolumeVisible(visible: boolean): void {
     this.volumeRenderer.setVisible(visible);
     // The scale gives the band back to the candles, or takes it again.
@@ -5108,15 +5286,18 @@ export class Chart {
 
   // --- Volume Profile ---
 
+  /** Draw the volume traded at each price over the bars on screen, or not. */
   setVolumeProfileVisible(visible: boolean): void {
     this.volumeProfile.setVisible(visible);
     this.engine.requestRender(LayerType.Main);
   }
 
+  /** Whether the volume profile is drawn. */
   isVolumeProfileVisible(): boolean {
     return this.volumeProfile.isVisible();
   }
 
+  /** The volume profile's rows, width, opacity, and whether its point of control is marked. */
   setVolumeProfileConfig(config: { buckets?: number; widthRatio?: number; opacity?: number; highlightPoC?: boolean }): void {
     if (config.buckets !== undefined) this.volumeProfile.setBuckets(config.buckets);
     if (config.widthRatio !== undefined) this.volumeProfile.setWidthRatio(config.widthRatio);
@@ -5127,16 +5308,19 @@ export class Chart {
 
   // --- Market Profile (TPO) ---
 
+  /** Draw the market profile (time at each price, by session), or not. */
   setMarketProfileVisible(visible: boolean): void {
     this.marketProfile.setVisible(visible);
     this.clearProfileOfLegend();
     this.engine.requestRender(LayerType.Main);
   }
 
+  /** Whether the market profile is drawn. */
   isMarketProfileVisible(): boolean {
     return this.marketProfile.isVisible();
   }
 
+  /** The market profile's rows, width, value area, and what it shows. */
   setMarketProfileConfig(config: { buckets?: number; widthRatio?: number; opacity?: number; valueAreaPct?: number; highlightPoC?: boolean; showStats?: boolean; splitBySession?: boolean; letters?: boolean; color?: string | null; valueAreaColor?: string | null }): void {
     if (config.buckets !== undefined) this.marketProfile.setBuckets(config.buckets);
     if (config.widthRatio !== undefined) this.marketProfile.setWidthRatio(config.widthRatio);
@@ -5173,11 +5357,13 @@ export class Chart {
 
   // --- Liquidity heatmap ---
 
+  /** Draw the order book over time as a heatmap behind the bars, or not. */
   setDepthHeatmapVisible(visible: boolean): void {
     this.depthHeatmap.setVisible(visible);
     this.engine.requestRender(LayerType.Main);
   }
 
+  /** Whether the order book heatmap is drawn. */
   isDepthHeatmapVisible(): boolean {
     return this.depthHeatmap.isVisible();
   }
@@ -5194,6 +5380,7 @@ export class Chart {
     this.engine.requestRender(LayerType.Main);
   }
 
+  /** The order book heatmap's settings. */
   getDepthHeatmapConfig(): import('@tradecanvas/core').DepthHeatmapConfig {
     return this.depthHeatmap.getConfig();
   }
@@ -5213,6 +5400,7 @@ export class Chart {
     if (this.depthHeatmap.isVisible()) this.engine.requestRender(LayerType.Main);
   }
 
+  /** Forget the books the heatmap has kept. */
   clearDepthHeatmap(): void {
     this.depthHeatmap.clear();
     this.engine.requestRender(LayerType.Main);
@@ -5489,20 +5677,24 @@ export class Chart {
 
   // --- Prior-period levels (PDH / PDL / PDC) ---
 
+  /** Draw the last period's high, low and close, or not. */
   setPeriodLevelsVisible(visible: boolean): void {
     this.periodLevels.setVisible(visible);
     this.engine.requestRender(LayerType.Main);
   }
 
+  /** Whether the last period's high, low and close are drawn. */
   isPeriodLevelsVisible(): boolean {
     return this.periodLevels.isVisible();
   }
 
+  /** The period those levels are of: `'day'` or `'week'`. */
   setPeriodLevelsPeriod(period: import('@tradecanvas/core').LevelPeriod): void {
     this.periodLevels.setPeriod(period);
     this.engine.requestRender(LayerType.Main);
   }
 
+  /** The period the last period's levels are of. */
   getPeriodLevelsPeriod(): import('@tradecanvas/core').LevelPeriod {
     return this.periodLevels.getPeriod();
   }
@@ -5715,6 +5907,7 @@ export class Chart {
     this.eventBus.emit('symbolInfoChange', { info: this.symbolInfo });
   }
 
+  /** What is known of the symbol: its name, exchange, tick size (`setSymbolInfo`, or the feed's). */
   getSymbolInfo(): SymbolInfo | null {
     return this.symbolInfo;
   }
@@ -5787,15 +5980,18 @@ export class Chart {
 
   // --- Pivot / swing markers ---
 
+  /** Mark the pivot highs and lows, or not. */
   setPivotMarkersVisible(visible: boolean): void {
     this.pivotMarkers.setVisible(visible);
     this.engine.requestRender(LayerType.Overlay);
   }
 
+  /** Whether the pivot highs and lows are marked. */
   isPivotMarkersVisible(): boolean {
     return this.pivotMarkers.isVisible();
   }
 
+  /** How many bars each side make a pivot, and whether it is labelled. */
   setPivotMarkersConfig(config: { left?: number; right?: number; showLabels?: boolean; structureLabels?: boolean }): void {
     if (config.left !== undefined || config.right !== undefined) {
       this.pivotMarkers.setStrength(config.left ?? 5, config.right ?? config.left ?? 5);
@@ -5805,17 +6001,20 @@ export class Chart {
     this.engine.requestRender(LayerType.Overlay);
   }
 
+  /** The pivot markers' settings. */
   getPivotMarkersConfig(): import('@tradecanvas/core').PivotMarkersConfig {
     return this.pivotMarkers.getConfig();
   }
 
   // --- Session (RTH) shading ---
 
+  /** Shade the hours outside the session, or not. */
   setSessionShadingVisible(visible: boolean): void {
     this.sessionShading.setVisible(visible);
     this.engine.requestRender(LayerType.Background);
   }
 
+  /** Whether the hours outside the session are shaded. */
   isSessionShadingVisible(): boolean {
     return this.sessionShading.isVisible();
   }
@@ -5881,12 +6080,14 @@ export class Chart {
     else this.crosshairTooltip.hide();
   }
 
+  /** Hide the floating tooltip shown now (`false`); it shows again as the crosshair moves. */
   setTooltipVisible(visible: boolean): void {
     if (!visible) this.crosshairTooltip.hide();
   }
 
   // --- Legend ---
 
+  /** The legend's settings: shown or not, what it lists, where it sits. */
   setLegend(config: Partial<import('@tradecanvas/core').LegendConfig>): void {
     this.chartLegend.setConfig(config);
     this.engine.requestRender(LayerType.Hover);
@@ -5897,6 +6098,7 @@ export class Chart {
     return this.features.legend && this.chartLegend.getConfig().visible;
   }
 
+  /** The name the legend writes for the symbol. */
   setSymbolName(symbol: string): void {
     this.chartLegend.setSymbol(symbol);
     this.engine.requestRender(LayerType.Hover);
@@ -6287,6 +6489,7 @@ export class Chart {
     return this.indicatorEngine.getIndicatorConfig(instanceId)?.scale === 'left' ? 'left' : PRICE_SCALE;
   }
 
+  /** Take an alert off, by its id. */
   removeAlert(id: string): void {
     this.alertManager.removeAlert(id);
     this.markStateChanged();
@@ -6317,18 +6520,22 @@ export class Chart {
     return group;
   }
 
+  /** Break a group of drawings up; its drawings stay. False when there is no such group. */
   ungroupDrawings(groupId: string): boolean {
     return this.afterDrawingChange(this.drawingManager.ungroup(groupId));
   }
 
+  /** Give a group of drawings another name. */
   renameDrawingGroup(groupId: string, name: string): boolean {
     return this.afterDrawingChange(this.drawingManager.renameGroup(groupId, name));
   }
 
+  /** Hide a group's drawings, or show them. */
   setDrawingGroupVisible(groupId: string, visible: boolean): boolean {
     return this.afterDrawingChange(this.drawingManager.setGroupVisible(groupId, visible));
   }
 
+  /** Lock a group's drawings against the pointer, or unlock them. */
   setDrawingGroupLocked(groupId: string, locked: boolean): boolean {
     return this.afterDrawingChange(this.drawingManager.setGroupLocked(groupId, locked));
   }
@@ -6418,15 +6625,18 @@ export class Chart {
     return `${paneId}:${this.alertContext().indicator(paneId)?.lines[0] ?? 'value'}`;
   }
 
+  /** The alerts set. */
   getAlerts(): import('@tradecanvas/core').PriceAlert[] {
     return this.alertManager.getAlerts();
   }
 
+  /** Take every alert off. */
   clearAlerts(): void {
     this.alertManager.clearAlerts();
     this.markStateChanged();
   }
 
+  /** Save the alerts in the browser's storage under `key`. */
   saveAlerts(key: string): void {
     this.alertManager.saveToStorage(key);
   }
@@ -6440,26 +6650,32 @@ export class Chart {
 
   // --- Signal Markers ---
 
+  /** Mark a signal at a bar (a buy, a sell, a note). Its id. */
   addSignalMarker(marker: Omit<import('@tradecanvas/commons').SignalMarker, 'id'> & { id?: string }): string {
     return this.signalMarkerManager.addMarker(marker);
   }
 
+  /** Take a signal marker off, by its id. */
   removeSignalMarker(id: string): void {
     this.signalMarkerManager.removeMarker(id);
   }
 
+  /** The signal markers on the chart. */
   getSignalMarkers(): import('@tradecanvas/commons').SignalMarker[] {
     return this.signalMarkerManager.getMarkers();
   }
 
+  /** Put these signal markers on in place of those there. */
   setSignalMarkers(markers: import('@tradecanvas/commons').SignalMarker[]): void {
     this.signalMarkerManager.setMarkers(markers);
   }
 
+  /** Take every signal marker off. */
   clearSignalMarkers(): void {
     this.signalMarkerManager.clearMarkers();
   }
 
+  /** The signal markers' colours and sizes. */
   setSignalMarkerStyle(style: Partial<import('@tradecanvas/commons').SignalMarkerStyle>): void {
     this.signalMarkerManager.setStyle(style);
   }
@@ -6488,6 +6704,7 @@ export class Chart {
     return this.marksChanged(() => this.chartMarkManager.addMark(mark), (id) => id !== null);
   }
 
+  /** Take a mark off, by its id. */
   removeMark(id: string): void {
     this.marksChanged(() => this.chartMarkManager.removeMark(id), false);
   }
@@ -6518,6 +6735,7 @@ export class Chart {
     return this.chartMarkManager.getMarks();
   }
 
+  /** Take every mark off. */
   clearMarks(): void {
     this.marksChanged(() => this.chartMarkManager.clearMarks(), false);
   }
@@ -6532,30 +6750,37 @@ export class Chart {
 
   // --- Trade Zones ---
 
+  /** Shade a trade's span, from its entry to its exit. Its id. */
   addTradeZone(zone: Omit<import('@tradecanvas/commons').TradeZone, 'id'> & { id?: string }): string {
     return this.tradeZoneManager.addZone(zone);
   }
 
+  /** Change a trade zone (its prices, times or label), by its id. */
   updateTradeZone(id: string, updates: Partial<Omit<import('@tradecanvas/commons').TradeZone, 'id'>>): void {
     this.tradeZoneManager.updateZone(id, updates);
   }
 
+  /** Take a trade zone off, by its id. */
   removeTradeZone(id: string): void {
     this.tradeZoneManager.removeZone(id);
   }
 
+  /** The trade zones on the chart. */
   getTradeZones(): import('@tradecanvas/commons').TradeZone[] {
     return this.tradeZoneManager.getZones();
   }
 
+  /** Put these trade zones on in place of those there. */
   setTradeZones(zones: import('@tradecanvas/commons').TradeZone[]): void {
     this.tradeZoneManager.setZones(zones);
   }
 
+  /** Take every trade zone off. */
   clearTradeZones(): void {
     this.tradeZoneManager.clearZones();
   }
 
+  /** The trade zones' colours. */
   setTradeZoneStyle(style: Partial<import('@tradecanvas/commons').TradeZoneStyle>): void {
     this.tradeZoneManager.setStyle(style);
   }
@@ -7079,9 +7304,11 @@ export class Chart {
     this.replaySeek(steps && this.replayCoarse ? lastStepOfBar(steps, this.replayCoarse, barIndex) : barIndex);
   }
 
+  /** Pause the replay. */
   replayPause(): void {
     if (!this.setHeldState('paused')) this.replayManager.pause();
   }
+  /** Play the replay on from where it paused. */
   replayResume(): void {
     if (!this.setHeldState('playing')) this.replayManager.resume();
   }
@@ -7193,6 +7420,7 @@ export class Chart {
     return live;
   }
 
+  /** Move the replay to bar `index` of the series, playing or paused as it was. */
   replaySeek(index: number): void {
     this.replaySeeking = true;
     try {
@@ -7201,6 +7429,7 @@ export class Chart {
       this.replaySeeking = false;
     }
   }
+  /** How fast the replay plays: a multiplier on its pace (1: two bars a second). */
   setReplaySpeed(speed: number): void { this.replayManager.setSpeed(speed); }
   /** A replay held while the next series loads reports the state it goes on in. */
   getReplayState(): 'playing' | 'paused' | 'stopped' {
@@ -7527,11 +7756,13 @@ export class Chart {
     return true;
   }
 
+  /** Save the chart's state as a JSON file the browser downloads (`features.saveLoad`). */
   downloadState(filename?: string): void {
     if (!this.features.saveLoad) return;
     ChartStateManager.downloadFile(this.captureSnapshot(), filename);
   }
 
+  /** Ask the user for a state file saved with `downloadState`, and load it. */
   async loadStateFromFile(): Promise<void> {
     if (!this.features.saveLoad) return;
     const snapshot = await ChartStateManager.loadFromFile();
@@ -7540,6 +7771,7 @@ export class Chart {
 
   // --- Locale ---
 
+  /** The language of the chart's own words (dates, the legend), for every chart on the page. */
   setLocale(locale: Locale): void {
     setGlobalLocale(locale);
     this.engine.requestRender();
@@ -7565,6 +7797,7 @@ export class Chart {
     this.updateViewportAndRender();
   }
 
+  /** The locale numbers are written in (`numberLocale`). */
   getNumberLocale(): string {
     return this.numberLocale;
   }
@@ -7616,7 +7849,9 @@ export class Chart {
   }
 
   /** Prices show `precision` decimals everywhere; null goes back to fitting the price range. */
-  private applyPricePrecision(precision: number | null): void {
+  private applyPricePrecision(given: number | null): void {
+    // From a symbol or a market as given: -1 or 101 would throw from every price written.
+    const precision = priceDecimals(given);
     this.marketPricePrecision = precision;
     // On the viewport for what draws from it alone: drawing labels, price
     // limits, pivots, the measure, the market profile and plugins.
@@ -7633,6 +7868,7 @@ export class Chart {
     this.crosshairTooltip.setPricePrecision(precision);
   }
 
+  /** The market set with `setMarket`, or null. */
   getMarket(): MarketConfig | null {
     return this.marketConfig;
   }
@@ -7743,6 +7979,7 @@ export class Chart {
 
   // --- Lifecycle ---
 
+  /** Fit the chart to its element's size now (it follows the element by itself; call it after a change it can't see). */
   resize(): void {
     const size = this.engine.dprManager.readContainerSize();
     if (size.width <= 0 || size.height <= 0) return;
@@ -7773,6 +8010,7 @@ export class Chart {
     if (this.bookDrawn()) this.syncBookLane();
   }
 
+  /** Take the chart off the page and stop all it runs: its feed, timers and listeners. */
   destroy(): void {
     this.disposed = true;
     this.cancelVisibleRangeTell();
@@ -7856,6 +8094,8 @@ export class Chart {
 
   /** `recalcIndicatorsFrom`, before the next read of a value: once for all that came since. */
   private deferIndicatorsFrom(data: DataSeries, from: number): void {
+    // A new bar (a stream's first frame of it): a script may name a symbol there first.
+    if (data.length !== this.namedOnBars) this.askNamedSymbolsSoon();
     if (this.isTimeAligned()) {
       this.indicatorEngine.deferRecalculateFrom(data, from);
       this.announceIndicatorUpdate(from);

@@ -10,6 +10,7 @@ import type {
   IndicatorOutput,
   IndicatorPlot,
   IndicatorPlugin,
+  IndicatorPluginHost,
   OHLCBar,
   TimeFrame,
 } from '@tradecanvas/commons';
@@ -19,7 +20,8 @@ import type { Script, ScriptInputs, ShapePosition } from './defineScript.js';
 import type { LevelDeclaration, ScriptDeclarations } from './outputs.js';
 import { limitsOf, type ScriptLimits } from './limits.js';
 import { ScriptRun, type ScriptRunOptions } from './ScriptRun.js';
-import { aheadOf, backgroundKey, barColorKey, candleFields, candleKey, colorKey, conditionKey, fillColorKey, firstChanged, plotKey, pointAt, reachBack, shapeKey } from './points.js';
+import { alertsToTell, marketKey, type ScriptAlert } from './alerts.js';
+import { aheadOf, backgroundKey, barColorKey, candleFields, candleKey, colorKey, conditionKey, fillColorKey, fillKey, firstChanged, plotKey, pointAt, reachBack, shapeKey } from './points.js';
 
 /** The colours of plots that name none, in order. */
 const FALLBACK_COLORS = ['#2962ff', '#ff6d00', '#00bfa5', '#d500f9', '#ffd600', '#ef5350', '#26a69a', '#8d6e63'];
@@ -111,6 +113,9 @@ function drawingOf(declared: ScriptDeclarations): Pick<IndicatorDescriptor, 'plo
     paletteBy: colorKey(plotKey(i)),
     ...(plot.kind !== 'line' ? { kind: plot.kind } : {}),
     ...(plot.width !== undefined ? { width: plot.width } : {}),
+    ...(plot.base !== undefined ? { base: plot.base } : {}),
+    ...(plot.join ? { join: true } : {}),
+    ...(plot.trackPrice ? { trackPrice: true } : {}),
   }));
   const marks: IndicatorPlot[] = declared.shapes.map((shape, i) => ({
     key: shapeKey(i),
@@ -120,8 +125,10 @@ function drawingOf(declared: ScriptDeclarations): Pick<IndicatorDescriptor, 'plo
     shape: shape.shape,
     position: markPosition(shape.position, declared.overlay),
     paletteBy: colorKey(shapeKey(i)),
+    ...(shape.char !== undefined ? { char: shape.char } : {}),
     ...(shape.text !== undefined ? { text: shape.text } : {}),
     ...(shape.textColor !== undefined ? { textColor: shape.textColor } : {}),
+    ...(shape.size !== undefined ? { size: shape.size } : {}),
   }));
   const candles: IndicatorPlot[] = declared.candles.map((candle, i) => ({
     key: candleKey(i),
@@ -149,6 +156,8 @@ function drawingOf(declared: ScriptDeclarations): Pick<IndicatorDescriptor, 'plo
       paletteBy: fillColorKey(i),
       // Its colours carry their own strength.
       opacity: 1,
+      ...(fill.last !== undefined ? { where: fillKey(i) } : {}),
+      ...(fill.acrossGaps ? { acrossGaps: true } : {}),
     };
   });
   // Bars painted: a bar without a colour keeps the chart's own.
@@ -215,6 +224,10 @@ class ScriptIndicator extends IndicatorBase {
   private readonly readSets = new Map<string, ScriptReads>();
   /** How far back an instance's bars change what is drawn: its inputs may move its plots. */
   private readonly reaches = new WeakMap<IndicatorConfig, number>();
+  /** The charts it is on, which take the alerts its scripts send. */
+  private readonly hosts = new Set<IndicatorPluginHost>();
+  /** When each alert of an instance last sent: its next run, made when the chart calculates it again, sends none of them twice for the live bar. */
+  private readonly sentAt = new WeakMap<IndicatorConfig, { market: string; at: readonly number[] }>();
 
   constructor(
     private readonly script: Script<ScriptInputs>,
@@ -222,6 +235,29 @@ class ScriptIndicator extends IndicatorBase {
   ) {
     super();
     this.descriptor = describeScript(script);
+  }
+
+  /** A chart it is registered with: told the alerts its scripts send, till it lets the plugin go. */
+  connect(host: IndicatorPluginHost): () => void {
+    this.hosts.add(host);
+    return () => {
+      this.hosts.delete(host);
+    };
+  }
+
+  /** The alerts an instance's bars sent, told to the charts: the one that holds the instance takes them. */
+  private tell(config: IndicatorConfig, run: ScriptRun, sent: readonly ScriptAlert[], bars: number): void {
+    if (sent.length === 0) return;
+    this.sentAt.set(config, { market: marketKey(config), at: run.alertsSentAt });
+    const alerts = alertsToTell(sent, bars);
+    if (alerts.length === 0) return;
+    for (const host of this.hosts) host.alert?.(config, alerts);
+  }
+
+  /** When the instance's alerts last sent, for a run made in its last one's place: none once it is on another symbol or interval. */
+  private sentBefore(config: IndicatorConfig): readonly number[] | undefined {
+    const kept = this.sentAt.get(config);
+    return kept && kept.market === marketKey(config) ? kept.at : undefined;
   }
 
   /** The other symbols its setup reads for these inputs (`request.security(…, { symbol })`). */
@@ -266,7 +302,8 @@ class ScriptIndicator extends IndicatorBase {
     let others = symbolSeriesOf(this.symbolsOf(config), context);
     const lower = intervalSeriesOf(this.intervalsOf(config), context);
     for (let round = 0; ; round++) {
-      const run = new ScriptRun(this.script, config.params, runOptionsOf(config, this.options.limits, others, lower));
+      const sentAt = this.sentBefore(config);
+      const run = new ScriptRun(this.script, config.params, { ...runOptionsOf(config, this.options.limits, others, lower), ...(sentAt ? { alertsSentAt: sentAt } : {}) });
       run.load(data);
       this.learn(config, run);
       const named = symbolSeriesOf(run.symbols, context);
@@ -302,10 +339,16 @@ class ScriptIndicator extends IndicatorBase {
     }
     if (from < run.length - 1 || data.length < run.length) return null;
     const before = run.length;
+    // A run holds only what its last tick or bar sent: those of each are kept as they go.
+    const sent: ScriptAlert[] = [];
     for (let i = from; i < data.length; i++) {
       if (i === run.length - 1) run.tick(data[i]);
       else run.next(data[i]);
+      sent.push(...run.alerts);
     }
+    // Told whatever comes of the run next: the bars that sent them were live. A tick the chart
+    // calculates the script again on (another symbol's bars came with it) runs as bars loaded, and sends none.
+    this.tell(config, run, sent, data.length);
     // A symbol first named on these bars: the chart asks for it, and runs the script again when it comes.
     this.learn(config, run);
     // One whose bars the chart holds already: the run is made again with them, not drawn without them.
@@ -333,19 +376,21 @@ class ScriptIndicator extends IndicatorBase {
     const ahead = aheadOf(output);
     if (ahead) out.ahead = ahead;
     // Where it stopped and why: its lines end there, and an app can show it.
-    out.meta = { ...out.meta, errors: output.errors };
+    // What it wrote for whoever is writing it (`log`): an editor shows the lines; the chart draws none.
+    out.meta = { ...out.meta, errors: output.errors, logs: run.logs };
     for (let i = from; i < data.length; i++) this.writePoint(out, data, i, pointAt(output, i));
   }
 }
 
-/** The hlines given a colour, a dash or a name, as the pane's level looks. */
+/** The hlines given a colour, a dash, a width or a name, as the pane's level looks. */
 function levelLooksOf(levels: readonly LevelDeclaration[]): { levelLooks?: IndicatorLevelLook[] } {
   const looks = levels
-    .filter((level) => level.color !== undefined || level.lineStyle !== undefined || level.title !== undefined)
-    .map(({ price, color, lineStyle, title }) => ({
+    .filter((level) => level.color !== undefined || level.lineStyle !== undefined || level.width !== undefined || level.title !== undefined)
+    .map(({ price, color, lineStyle, width, title }) => ({
       price,
       ...(color !== undefined ? { color } : {}),
       ...(lineStyle !== undefined ? { lineStyle } : {}),
+      ...(width !== undefined ? { width } : {}),
       ...(title !== undefined ? { title } : {}),
     }));
   return looks.length > 0 ? { levelLooks: looks } : {};

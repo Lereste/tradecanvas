@@ -1285,6 +1285,12 @@ chart.on('alertTriggered', (e) => {
 })
 // also: 'alertAdd' / 'alertRemove' / 'alertUpdate' (fired on drag)
 
+// An alert an indicator sends itself, in its own words (a script's alert()):
+// no alert is set for it, and none comes with the alerts feature off or in a replay.
+chart.on('indicatorAlert', (e) => {
+  console.log(e.payload.name, e.payload.title, e.payload.message)
+})
+
 // Indicator alerts: bind to an indicator line via channel '<instanceId>:<key>'.
 // In the widget, the alerts panel's source dropdown lists every active line.
 const ema = chart.addIndicator('rsi')
@@ -1300,7 +1306,7 @@ chart.addAlert(70, 'crossingUp', 'RSI overbought', \`\${ema}:rsi\`, 'RSI')`}</co
 })`}</code></pre>
 
 <h3>Công tắc tính năng</h3>
-<p>132 công tắc, tất cả đều bật cho đến khi bị tắt: tên không có dấu chấm là cả một tính năng, tắt ở mọi chỗ nó xuất hiện; tên có dấu chấm là một vị trí cụ thể. Công tắc thay đổi được khi widget đang chạy. Danh sách đầy đủ, cùng các tuỳ chọn cũ mà chúng thay thế, có trong <a href={href('/docs/customization')}>Tuỳ biến</a>.</p>
+<p>139 công tắc, tất cả đều bật cho đến khi bị tắt: tên không có dấu chấm là cả một tính năng, tắt ở mọi chỗ nó xuất hiện; tên có dấu chấm là một vị trí cụ thể. Công tắc thay đổi được khi widget đang chạy. Danh sách đầy đủ, cùng các tuỳ chọn cũ mà chúng thay thế, có trong <a href={href('/docs/customization')}>Tuỳ biến</a>.</p>
 <pre><code>{`new ChartWidget(host, { features: { 'toolbar.replay': false, 'sidebar.patterns': false, hotkeys: false } })   // one button, a section of drawing tools, every key
 
 widget.setFeatures({ sidebar: false, statusBar: false })

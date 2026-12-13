@@ -37,8 +37,8 @@ export type IndicatorParamsFor<Id extends string> = Id extends BuiltInIndicatorI
  * 0.1, so a plain colour is a faint shade; a colour see-through of its own
  * keeps its alpha, times the opacity; `opacity: 1` paints it as it is). Neither is a line: they get no
  * value in the legend, no tag on the axis and no column in an export.
- * `'area'` is a line with the space between it and zero shaded under it,
- * faintly (its `opacity` is the shade's: 0.2 unless set). `'barColor'`
+ * `'area'` is a line with the space between it and zero (or its `base`)
+ * shaded under it, faintly (its `opacity` is the shade's: 0.2 unless set). `'barColor'`
  * paints the price bars it has a value at in its colour (usually one a bar,
  * `colorBy`), over candles and OHLC bars, under every indicator's lines; not
  * on other chart types (hollow candles, Heikin-Ashi, Renko, a line), not
@@ -99,6 +99,15 @@ export interface IndicatorPlot {
   /** For `kind: 'markers'`: where a mark goes on its bar; default `'value'`. */
   position?: IndicatorMarkerPosition;
   /**
+   * For `kind: 'markers'`: a character drawn as each mark in place of its
+   * shape, in the mark's colour: a letter, a figure, a sign. Of several,
+   * the first is drawn; a blank is none. `size` is then its height, and
+   * unset it is as high as the chart's words. A viewer who picks another
+   * shape than the plot's gets that shape, and zoomed out below a pixel or
+   * so a bar the plot's `shape` is drawn.
+   */
+  char?: string;
+  /**
    * For `kind: 'markers'`: words by each mark, on the side away from its bar
    * (in the bubble of a label). `\n` starts a new row. At the pane's top, on
    * a narrow chart, they are behind its legend. Zoomed out below a
@@ -107,6 +116,12 @@ export interface IndicatorPlot {
   text?: string;
   /** Their colour; unset: the chart's text colour, or one that reads on a label's bubble. */
   textColor?: string;
+  /**
+   * For `kind: 'markers'`: its marks, in CSS pixels across (2 to 40), until
+   * the viewer sets a size of their own; unset: as wide as the bars allow,
+   * 4 to 8 px. A label with words is as large as its words.
+   */
+  size?: number;
   /**
    * Two-tone: drawn bar by bar in `color` or `downColor`, by the value's
    * sign (`'sign'`, zero counts as up) or by another output field that is
@@ -140,6 +155,22 @@ export interface IndicatorPlot {
   width?: number;
   /** How it is dashed until its style (`style.plots[key].lineStyle`) says otherwise; default `'solid'`. */
   lineStyle?: LineStyle;
+  /**
+   * For `kind: 'histogram'` and `'area'`: the value its columns grow from,
+   * up or down, or its shade is drawn to; default 0. A histogram's pane
+   * keeps it in view, in place of zero.
+   */
+  base?: number;
+  /** For `kind: 'dots'`: a line through the dots too, at the plot's width and dash, broken where a bar has no value. */
+  join?: boolean;
+  /**
+   * A dotted line across the pane at its last value, in the colour it has
+   * there and as strong as its line: the last that has one among the last
+   * 500 places it draws, those past the last bar counted. None when that
+   * value is off the pane, or for a plot that draws no value (marks, a
+   * background, bar colours).
+   */
+  trackPrice?: boolean;
   /** Its strength, 0 to 1, for a line that should sit back (bands around a line); default 1. */
   opacity?: number;
   /**
@@ -167,6 +198,20 @@ export interface IndicatorFill {
   colorBy?: string;
   /** As a plot's `paletteBy`: an index into the output's `palette` at each bar, over `colorBy`. */
   paletteBy?: string;
+  /**
+   * An output field that says where it is shaded: only the stretches that
+   * end on a bar with a number under it (the last bars alone, a session).
+   * Unset: wherever both plots have a value.
+   */
+  where?: string;
+  /**
+   * Shaded across the bars where one of its plots has no value, straight
+   * from the last bar that has both to the next one that does, in that
+   * bar's colour; default false: it breaks there. From a view inside a
+   * gap, the bar it starts on and the one it ends on are looked for
+   * 100,000 bars each way.
+   */
+  acrossGaps?: boolean;
 }
 
 /** The value scale of an indicator's pane. */
@@ -317,6 +362,8 @@ export interface IndicatorLevelLook {
   color?: string;
   /** Default `'dashed'`. Without a colour, in the axis colour, faint. */
   lineStyle?: LineStyle;
+  /** How wide it is drawn, in CSS pixels (1 to 10); default 1. */
+  width?: number;
   /** Its name ("Overbought"): not drawn, and not shown in the indicator settings yet. */
   title?: string;
 }
@@ -470,7 +517,8 @@ export interface IndicatorPlotStyle {
   shape?: IndicatorMarkerShape;
   /**
    * A markers plot's marks, in CSS pixels across (2 to 40). `'auto'` or
-   * unset: as wide as the bars allow, 4 to 8 px.
+   * unset: the size its descriptor declares, else as wide as the bars
+   * allow, 4 to 8 px.
    */
   size?: number | 'auto';
 }
@@ -492,6 +540,13 @@ export interface IndicatorPoint {
   bar: number;
   value: number;
 }
+
+/**
+ * The face an indicator's text is written in: the chart's (`'default'`), or
+ * a monospaced one, in which every glyph is as wide and figures line up from
+ * one line to the next.
+ */
+export type IndicatorTextFont = 'default' | 'monospace';
 
 /**
  * Text an indicator writes on its pane at a point (a pivot's "PH", a
@@ -521,6 +576,12 @@ export interface IndicatorLabelDrawing {
   size?: number;
   /** The side its lines are written from, when it has more than one (`\n`); default `'center'`. */
   align?: 'left' | 'center' | 'right';
+  /** The face it is written in; default the chart's. */
+  font?: IndicatorTextFont;
+  /** Written in bold. */
+  bold?: boolean;
+  /** Written in italics. */
+  italic?: boolean;
 }
 
 /** A straight line an indicator draws between two points, carried on past either if `extend` says so. */
@@ -561,6 +622,20 @@ export interface IndicatorBoxDrawing {
   align?: 'left' | 'center' | 'right';
   /** Where up and down it the text is; default `'middle'`. */
   verticalAlign?: 'top' | 'middle' | 'bottom';
+  /** The face its text is written in; default the chart's. */
+  textFont?: IndicatorTextFont;
+  /** Its text in bold. */
+  textBold?: boolean;
+  /** Its text in italics. */
+  textItalic?: boolean;
+  /**
+   * Its text broken into lines no wider than the box, at its spaces (a word
+   * wider than the box, at its glyphs), besides at each `\n`, and broken
+   * again as the box is made wider or narrower by a zoom; a hundred lines at
+   * the most are written. Unset: a line is as long as it is written, past
+   * the box's sides when it is longer.
+   */
+  textWrap?: boolean;
 }
 
 /** A line an indicator draws through many points, in their order. */
@@ -613,6 +688,12 @@ export interface IndicatorTableCell {
   align?: 'left' | 'center' | 'right';
   /** Where up and down it the text is; default `'middle'`. */
   verticalAlign?: 'top' | 'middle' | 'bottom';
+  /** The face its text is written in; default the chart's. */
+  font?: IndicatorTextFont;
+  /** Its text in bold. */
+  bold?: boolean;
+  /** Its text in italics. */
+  italic?: boolean;
   /** At least this wide, in percent of the pane; unset: as wide as its text. */
   width?: number;
   /** At least this high, in percent of the pane; unset: as high as its text. */
@@ -811,6 +892,25 @@ export interface IndicatorPluginHost {
    * instance with (another chart's, one removed) is passed over.
    */
   recompute(config: IndicatorConfig): void;
+  /**
+   * Alerts the instance `config` is the config of sends itself, in words of
+   * its own (a script's `alert()`): the chart tells them with its
+   * `indicatorAlert` event, one each. Only what live bars send: none for
+   * the bars a chart loads. A config this chart holds no instance with is
+   * passed over. Not there on a chart older than the plugin: call it as
+   * `host.alert?.(…)`.
+   */
+  alert?(config: IndicatorConfig, alerts: readonly IndicatorAlert[]): void;
+}
+
+/** An alert an indicator sends itself (`IndicatorPluginHost.alert`). */
+export interface IndicatorAlert {
+  /** The time of the bar it is of, ms since the epoch. */
+  time: number;
+  /** Its words. */
+  message: string;
+  /** The name the indicator gives this alert among its own. */
+  title?: string;
 }
 
 /** What an indicator's `render` is given besides its values: the chart's theme. */
