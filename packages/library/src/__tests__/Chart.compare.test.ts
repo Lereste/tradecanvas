@@ -224,6 +224,8 @@ describe('a plugin of the app’s that reads other symbols', () => {
 describe('compare lines and the auto scale', () => {
   it('fits the price scale to the compare lines on it', () => {
     chart.setCompareMode('absolute');
+    // On the price scale with the bars: what it fits there.
+    chart.setCompareScale('right');
     chart.addCompareSymbol('b', 'B', other, '#f00');
     chart.fitContent?.();
     chart.resize();
@@ -269,6 +271,8 @@ describe('percent compares on a percent scale', () => {
 
   it('hides a compare line, and leaves it out of the auto scale', () => {
     chart.setCompareMode('absolute');
+    // On the price scale with the bars: what it fits there.
+    chart.setCompareScale('right');
     chart.addCompareSymbol('b', 'B', other, '#f00');
     chart.setCompareVisible('b', false);
     expect(chart.getCompareValues()[0].visible).toBe(false);
@@ -281,6 +285,7 @@ describe('percent compares on a percent scale', () => {
     const long = Array.from({ length: 300 }, (_, i) => bar(T0 + i * HOUR, 100 + i));
     chart.setData(long);
     // Falling fast: its line goes well under the bars on screen.
+    chart.setCompareMode('percent');
     chart.addCompareSymbol('b', 'B', long.map((b, i) => bar(b.time, 1000 - 3 * i)), '#f00');
     chart.scrollBars(-150);
     const range = lines().getPriceRange(chart.getData(), state())!;
@@ -305,6 +310,8 @@ describe('compares on chart types whose bars carry no time', () => {
 
   it('draws no compare line on bricks, lines or columns, nor fits the scale to one', () => {
     chart.setCompareMode('absolute');
+    // On the price scale with the bars: what it fits there.
+    chart.setCompareScale('right');
     chart.addCompareSymbol('b', 'B', other, '#f00');
     const drawn = drawnWith();
     for (const type of ['renko', 'lineBreak', 'kagi', 'pointAndFigure', 'rangeBars'] as const) {
@@ -420,4 +427,55 @@ describe('a compare line’s changes', () => {
     chart.clearCompareSymbols();
     expect(changes).toHaveLength(2);
   });
+});
+
+describe('compare lines and a change of the price scale', () => {
+  const state = () => (chart as unknown as { viewport: { getState(): ViewportState } }).viewport.getState();
+  const lines = () => (chart as unknown as { compareRenderer: CompareRenderer }).compareRenderer;
+  /** The price the compare line is drawn at, at the last bar on screen. */
+  const drawnAt = () => {
+    const at = lines() as unknown as { line(sym: unknown, data: DataSeries, vp: ViewportState): { priceAt(i: number): number | null } | null };
+    const last = Math.min(chart.getData().length - 1, state().visibleRange.to);
+    return { price: at.line(lines().getSymbols()[0], chart.getData(), state())!.priceAt(last)!, close: other.filter((b) => b.time <= main[last].time).at(-1)!.close };
+  };
+
+  it('draws the lines at their own prices on a scale of prices, and rebased on one of change', () => {
+    chart.setScaleMode('percentage');
+    chart.addCompareSymbol('b', 'B', other, '#f00');
+    expect(drawnAt().price).not.toBe(drawnAt().close);
+    chart.setScaleMode('regular');
+    expect(drawnAt().price).toBe(drawnAt().close);
+    chart.setScaleMode('indexedTo100');
+    expect(lines().getMode()).toBe('percent');
+    chart.setLogScale(true);
+    expect(drawnAt().price).toBe(drawnAt().close);
+    chart.setScaleMode('percentage');
+    chart.setLogScale(false);
+    expect(lines().getMode()).toBe('absolute');
+  });
+
+  it('starts in the way its scale reads, and keeps a mode set by setCompareMode until the scale changes', () => {
+    chart.addCompareSymbol('b', 'B', other, '#f00');
+    // A regular scale reads prices: the line is at B's.
+    expect(drawnAt().price).toBe(drawnAt().close);
+    chart.setCompareMode('percent');
+    chart.setScaleMode('regular');
+    expect(lines().getMode()).toBe('percent');
+    chart.setScaleMode('percentage');
+    expect(lines().getMode()).toBe('percent');
+    chart.setCompareMode('absolute');
+    chart.setScaleMode('percentage');
+    expect(lines().getMode()).toBe('absolute');
+    chart.setScaleMode('regular');
+    expect(lines().getMode()).toBe('absolute');
+  });
+
+  it('starts at the prices on a log scale given at the start', () => {
+    chart.destroy();
+    chart = new Chart(host, { logScale: true });
+    chart.setData(main);
+    chart.addCompareSymbol('b', 'B', other, '#f00');
+    expect(drawnAt().price).toBe(drawnAt().close);
+  });
+
 });

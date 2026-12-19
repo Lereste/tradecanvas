@@ -13,6 +13,7 @@
   <img src="https://img.shields.io/badge/TypeScript-strict-4c8dff?style=flat-square&labelColor=0b0e13" alt="TypeScript">
   <a href="./LICENSE"><img src="https://img.shields.io/github/license/bonguynvan/tradecanvas?style=flat-square&labelColor=0b0e13&color=a9b0bd" alt="Giấy phép MIT"></a>
   <a href="https://github.com/bonguynvan/tradecanvas/stargazers"><img src="https://img.shields.io/github/stars/bonguynvan/tradecanvas?style=flat-square&labelColor=0b0e13&color=f2a93b" alt="Sao GitHub"></a>
+  <a href="https://discord.gg/6Ghjs9wjUk"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square&amp;logo=discord&amp;logoColor=white&amp;labelColor=0b0e13" alt="Tham gia Discord của TradeCanvas"></a>
   <a href="https://github.com/sponsors/bonguynvan"><img src="https://img.shields.io/github/sponsors/bonguynvan?style=flat-square&labelColor=0b0e13&color=db61a2&label=sponsors&logo=githubsponsors&logoColor=db61a2" alt="GitHub Sponsors"></a>
 </p>
 
@@ -65,7 +66,7 @@
     </td>
     <td width="50%" valign="top">
       <img src=".github/assets/clips/looks.webp" alt="Một biểu đồ chuyển giữa các look Graphite, Terminal, Capsule và Studio, theme tối và sáng">
-      <br><b>Look của bạn</b>: Print (giấy và mực, theo tỉ lệ vàng), Studio, Terminal, Capsule, Desk (cửa sổ giao dịch kiểu desktop), sáng hoặc tối, hoặc token của riêng bạn.
+      <br><b>Look của bạn</b>: Graphite (mặc định), Modern, Print (giấy và mực, theo tỉ lệ vàng), Studio, Terminal, Capsule, Desk (cửa sổ giao dịch kiểu desktop), sáng hoặc tối, hoặc token của riêng bạn.
     </td>
   </tr>
   <tr>
@@ -140,11 +141,11 @@ Ba dự án Vite + TypeScript nhỏ, clone và chạy trong một phút, mỗi d
 
 [Bắt đầu](https://tradecanvas.dev/vi/docs/getting-started/) · [Từ TradingView](https://tradecanvas.dev/vi/docs/from-tradingview/) · [API](https://tradecanvas.dev/vi/docs/api/) · [Chỉ báo](https://tradecanvas.dev/vi/docs/indicators/) · [Công cụ vẽ](https://tradecanvas.dev/vi/docs/drawing-tools/) · [Thời gian thực](https://tradecanvas.dev/vi/docs/realtime/) · [Giao dịch](https://tradecanvas.dev/vi/docs/trading/) · [Styling](https://tradecanvas.dev/vi/docs/styling/) · [Framework](https://tradecanvas.dev/vi/docs/frameworks/) · [Plugin](https://tradecanvas.dev/vi/docs/plugins/) · [Điện thoại và ứng dụng](https://tradecanvas.dev/vi/docs/embed/#mobile-app) · [Hiệu năng](https://tradecanvas.dev/vi/docs/performance/)
 
-Tài liệu có bằng English, Tiếng Việt, 简体中文, 日本語, 한국어 và Español. Số liệu đo, giới hạn và cách kiểm thử nằm ở trang [system audit](https://tradecanvas.dev/vi/audit/).
+Tài liệu được viết bằng tiếng Anh; phần lớn các trang cũng có bằng Tiếng Việt, 简体中文, 日本語, 한국어 và Español, và trang nào chưa được dịch sẽ hiện bằng tiếng Anh. Số liệu đo, giới hạn và cách kiểm thử nằm ở trang [system audit](https://tradecanvas.dev/vi/audit/).
 
 ## Thêm
 
-- **Package**: [`@tradecanvas/chart`](https://www.npmjs.com/package/@tradecanvas/chart) (biểu đồ và widget), [`react`](https://www.npmjs.com/package/@tradecanvas/react) · [`vue`](https://www.npmjs.com/package/@tradecanvas/vue) · [`svelte`](https://www.npmjs.com/package/@tradecanvas/svelte), [`analytics`](https://www.npmjs.com/package/@tradecanvas/analytics) cho backtest, và [`mcp`](https://www.npmjs.com/package/@tradecanvas/mcp) cho coding agent.
+- **Package**: [`@tradecanvas/chart`](https://www.npmjs.com/package/@tradecanvas/chart) (biểu đồ và widget), [`react`](https://www.npmjs.com/package/@tradecanvas/react) · [`vue`](https://www.npmjs.com/package/@tradecanvas/vue) · [`svelte`](https://www.npmjs.com/package/@tradecanvas/svelte), [`analytics`](https://www.npmjs.com/package/@tradecanvas/analytics) cho backtest, [`script`](https://www.npmjs.com/package/@tradecanvas/script) cho indicator viết theo từng bar, và [`mcp`](https://www.npmjs.com/package/@tradecanvas/mcp) cho coding agent.
 - **Preview**: mọi pull request và commit trên `main` có trên [pkg.pr.new](https://pkg.pr.new/~/bonguynvan/tradecanvas), cài được trước khi phát hành.
 - **Trình duyệt**: Chrome 80+, Edge 80+, Firefox 80+, Safari 14+.
 - **Giấy phép**: MIT, một giấy phép cho mọi đối tượng, dự án cá nhân hay sản phẩm của công ty: không phải hiện logo, không phải đăng ký xin dùng.

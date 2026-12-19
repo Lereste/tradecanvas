@@ -168,6 +168,42 @@ describe('a compare line’s label', () => {
     expect(overlaps(texts[0], alertLabel)).toBe(false);
   });
 
+  it('draws on a scale of its own when given one, its name clear of an alert placed on the chart’s', () => {
+    const { ctx, texts, strokes } = recorder();
+    const r = renderer({ id: 'b', data: other(0, () => 10) });
+    r.setMode('absolute');
+    r.setOwnScale(['b']);
+    const vp = view(0, 7);
+    // Its own: 0 to 20 over the same plot, so 10 is halfway down (y 100); on the chart's 50 to 150 it would be off the plot.
+    const own: ViewportState = { ...vp, priceRange: { min: 0, max: 20 } };
+    // An alert at 100 on the chart's scale: its label sits just above y 100.
+    r.setReservedLevels(() => [100]);
+    r.render(ctx, main, vp, THEME, own);
+    const line = strokes.find((s) => s.color === '#f00' && s.points.length > 2)!;
+    expect(line.points.every((p) => p.y === 100)).toBe(true);
+    expect(overlaps(texts[0], { top: 100 - 2 - 14, bottom: 100 - 2 })).toBe(false);
+  });
+
+  it('draws on the scale of its own only the lines placed there, the rest on the chart’s, and ranges them apart', () => {
+    const { ctx, strokes } = recorder();
+    const r = renderer({ id: 'b', data: other(0, () => 10) }, { id: 'c', data: other(0, () => 125) });
+    r.setMode('absolute');
+    r.setOwnScale(['b']);
+    const vp = view(0, 7);
+    const own: ViewportState = { ...vp, priceRange: { min: 0, max: 20 } };
+    r.render(ctx, main, vp, THEME, own);
+    // The lines in the order added, B then C.
+    const [b, c] = strokes.filter((s) => s.points.length > 2).map((s) => [...new Set(s.points.map((p) => p.y))]);
+    // B at 10 halfway down its own 0 to 20; C at 125 a quarter down the chart's 50 to 150.
+    expect(b).toEqual([100]);
+    expect(c).toEqual([50]);
+    expect(r.getPriceRange(main, vp, 'own')).toEqual({ min: 10, max: 10 });
+    expect(r.getPriceRange(main, vp, 'shared')).toEqual({ min: 125, max: 125 });
+    expect(r.getPriceRange(main, vp)).toEqual({ min: 10, max: 125 });
+    expect(r.getSymbolRange('c', main, vp)).toEqual({ min: 125, max: 125 });
+    expect(r.onOwnScale('b') && !r.onOwnScale('c')).toBe(true);
+  });
+
   it('moved off its line’s end, lands nearer it than another line’s end, so it names the right one', () => {
     const { ctx, texts } = recorder();
     // On the main scale: B ends at 100 (y 100), C at 112.5 (y 75); an alert's label takes both spots by B's end.
@@ -203,3 +239,56 @@ describe('a compare line’s label', () => {
   });
 });
 
+
+describe('a percent compare line on a baseline held at a bar', () => {
+  /** Bars `from` to `to` on screen, the % scale's baseline held at bar `at` (its main close). */
+  const held = (from: number, to: number, at: number): ViewportState => ({ ...view(from, to, main[at].close), scaleBaseIndex: at });
+  /** Doubles from bar 0: 10, 20, 30… */
+  const c = () => renderer({ id: 'c', data: other(0, (i) => 10 * (i + 1)) });
+
+  it('starts at the held bar, not the first bar on screen', () => {
+    const [value] = c().valuesAt(main, held(5, 9, 3), 9);
+    // Since bar 3 (40): 100 to 40, +150%.
+    expect(value.change).toBeCloseTo(150);
+  });
+
+  it('draws the line across the screen, the bars before the held one too', () => {
+    // Held at bar 3 (main 103, c 40), bars 1 to 9 on screen: c 20 → 100.
+    const range = c().getPriceRange(main, held(1, 9, 3))!;
+    expect(range.min).toBeCloseTo(103 * (20 / 40));
+    expect(range.max).toBeCloseTo(103 * (100 / 40));
+  });
+
+  it('fits only the bars on screen when the held bar has gone off its left edge', () => {
+    // Held at bar 1 (c 20), bars 5 to 9 on screen: c 60 → 100.
+    const range = c().getPriceRange(main, held(5, 9, 1))!;
+    expect(range.min).toBeCloseTo(101 * (60 / 20));
+    expect(range.max).toBeCloseTo(101 * (100 / 20));
+  });
+
+  it('starts past a held bar off screen right where the symbol has no close there', () => {
+    // b from bar 6 on; held at bar 5, bars 0 to 3 on screen: it starts at bar 6 (60).
+    const r = renderer({ id: 'b', data: other(6, (i) => 10 * i) });
+    expect(r.valuesAt(main, held(0, 3, 5), 9)[0].change).toBeCloseTo(50);
+  });
+
+  it('draws no point at a close of 0', () => {
+    const r = renderer({ id: 'z', data: other(0, (i) => (i < 2 ? 0 : 10)) });
+    // Rebased on the first main close on screen, 100; nothing pulled down to 0.
+    expect(r.getPriceRange(main, view(0, 9))).toEqual({ min: 100, max: 100 });
+  });
+
+  it('keeps the line where it was while the view moves on', () => {
+    const r = c();
+    const before = r.getPriceRange(main, held(3, 9, 3))!;
+    const after = r.getPriceRange(main, held(4, 9, 3))!;
+    expect(after.max).toBeCloseTo(before.max);
+  });
+
+  it('starts a symbol with no close at the held bar at its own first bar from there', () => {
+    const r = renderer({ id: 'b', data: other(5, (i) => 10 * i) });
+    // Held at bar 2, where b has no bar: it starts at its first, bar 5 (50), at 0% there.
+    const [value] = r.valuesAt(main, held(0, 9, 2), 5);
+    expect(value.change).toBeCloseTo(0);
+  });
+});

@@ -49,7 +49,7 @@ skills/tradecanvas/SKILL.md
 
 ---
 name: tradecanvas
-description: Build trading and financial charts with TradeCanvas (@tradecanvas/chart) — candlesticks and 24 other chart types, 138 indicators, drawing tools, live exchange data, orders and positions on the chart, signals and trade zones, alerts, replay, a full trading widget. Use when a project imports @tradecanvas/*, or when asked to add a price, candlestick or trading chart to a web app (vanilla TS/JS, React, Vue, Svelte).
+description: Build trading and financial charts with TradeCanvas (@tradecanvas/chart) — candlesticks and 24 other chart types, 138 indicators, drawing tools, live exchange data, orders and positions on the chart, signals and trade zones, alerts, replay, a full trading widget, a real broker behind it; order flow (footprint, tape, the book), finance charts, pictures and PDF, a chart drawn with no page, and indicators written bar by bar (@tradecanvas/script). Use when a project imports @tradecanvas/*, or when asked to add a price, candlestick or trading chart to a web app (vanilla TS/JS, React, Vue, Svelte).
 ---
 
 # TradeCanvas
@@ -81,9 +81,11 @@ also works on a widget.
    in `useEffect` / `onMounted` / `onMount`, importing it there with
    `await import('@tradecanvas/chart')` if the module is also loaded on the server.
 3. **Call `destroy()`** when the element goes away (component unmount).
-4. **Bars** are `{ time, open, high, low, close, volume }`, ascending by time.
-   `time` may be milliseconds or seconds (values up to 1e12 are read as seconds).
-   Keep one unit per series.
+4. **Bars** are `{ time, open, high, low, close, volume }`. `setData` puts them
+   in time order, one per time (of two at a time, the last given is kept).
+   `time` may be milliseconds or seconds: the unit is decided once per series
+   from its newest bar (from 1e11 up it is milliseconds, below it seconds), so
+   keep one unit per series.
 5. **Indicator ids are short** — `'rsi'`, `'bb'`, `'psar'`, `'stochastic'` — see
    [references/indicators.md](references/indicators.md). The types know them
    too: `BuiltInIndicators` (from `@tradecanvas/chart`) has each one's inputs
@@ -109,7 +111,8 @@ also works on a widget.
    `list_drawing_tools`, the charts that are not a trading chart with
    `list_finance_charts`, how to write an indicator of your own with
    `custom_indicator`, and an options object through `validate_options`
-   before it goes to `new ChartWidget`, `new Chart` or a finance chart. Not connected? It is
+   before it goes to `new ChartWidget`, `new Chart`, `new ChartWidgetGrid`, a finance chart
+   or `renderPriceChart`. Not connected? It is
    one command: `claude mcp add tradecanvas -- npx -y @tradecanvas/mcp`.
 9. **The time zone is `timeZone`**, as in `Intl.DateTimeFormat`: the option,
    `setTimeZone` / `getEffectiveTimeZone`, `SymbolInfo.timeZone` and
@@ -238,6 +241,15 @@ chart.removeAll('indicators'); // or 'drawings', or 'all': everything of that ki
   listed before the built-in kinds, that keeps your app's indicators together. One that groups bars by day reads the
   exchange's zone as `config.exchangeTimeZone`; one that reads no zone can say
   `readsExchangeTimeZone: false`, so a new zone leaves it as it is.
+- Indicators written bar by bar: `@tradecanvas/script`. `defineScript({ id, name, inputs, setup })`
+  makes one (its `ta` sums made once in `setup`, values kept between bars in `state.var`), and
+  `chart.registerIndicator(scriptIndicator(script))` registers it. Prefer it to `defineIndicator`
+  when a bar's value depends on the bar before, when it reads another symbol or interval
+  (`request.security`, `request.lower`), or when it sends alerts of its own. For a script you did
+  not write, or a heavy one, `scriptWorkerIndicator(script, { spawn, timeoutMs, limits })` runs it
+  in a worker (`limits: { loopSteps, runMs }`), so a bar that never returns cannot hang the page.
+  Before 1.0 its API can change between minor versions. Recipe: "An indicator written bar by bar"
+  in [references/recipes.md](references/recipes.md).
 
 ## Drawings, alerts and orders
 
@@ -474,12 +486,33 @@ dock with `addDockPage({ id, label, icon, element })` (the `onPanelChange` optio
 the `chartMenuItems` / `drawingMenuItems` / `indicatorMenuItems` options. Style the widget with your
 own CSS through `--tcw-*` variables and `[data-tcw-part~="name"]` (changed only in a major release, with a migration note).
 
+## Order flow, other charts, pictures, a real broker
+
+Each has a worked example in [references/recipes.md](references/recipes.md); these are the names to look for.
+
+- **Order flow**: `chartType: 'footprint'` (what sold at the bid and bought at the ask at each price of
+  a bar, from a feed's trades, or `chart.addTrades` / `setFootprint`); the tape, `tape: true` on
+  `ChartWidget`, and the trades themselves through `chart.followTrades()` and the `trades` event; the
+  book on the plot, `features.depth` with `setDepthData`, or a numbered stream with `setBookSnapshot`
+  and `applyBookDelta` (`bookGap` asks for a new snapshot).
+- **Charts that are not a trading chart** (bars, donut, depth, equity curve, payoff, market map,
+  gauge, 3D surface…): a class each, `new EquityCurveChart(element, options)`. `list_finance_charts`
+  in the MCP server names them all.
+- **Pictures and paper**: `chart.screenshot()`, `screenshotDataURL`, `screenshotBlob`, `copyScreenshot`,
+  `toCanvas({ width, height })`, `print()`, `toPdf()`, and `chartsToPdf([...charts])` for one page each.
+- **No page** (Node with a canvas library, a worker): `renderPriceChart(ctx, options, size)` draws the
+  price chart's frame, the same picture `Chart` draws; `renderFinanceChart` draws a finance chart.
+- **A real broker behind the widget**: `chart.connectExecution(adapter)` with an `ExecutionAdapter` of
+  your own, and the options that keep its orders safe (`confirmOrders`, `feedQuietAfter`, `orderRules`,
+  `ticketPlace`; on a bare `Chart`, `setOrderGate`, `setPositionGuard` and `getFeedTime`): the recipe
+  "A real broker behind ChartWidget".
+
 ## When something looks wrong
 
 | Symptom | Check |
 |---|---|
 | Blank chart | The container has no height (check its computed size) |
-| Garbled candles, wrong dates on the axis | Bars not ascending by time: `setData` does not sort them |
+| A live bar never shows, or each tick makes a new bar | `appendBar` and `updateLastBar` leave out a bar older than the last; give `updateLastBar` the forming bar at the time it opened, not each trade's time |
 | Dates in 1970 | `time` in seconds treated as ms (or the reverse) mixed in one series |
 | `addIndicator` returns `null` | `features.indicators` is off, or `features.indicatorIds` leaves it out |
 | Indicator line missing at the start | Warm-up: no value until its period has enough bars |
@@ -494,7 +527,7 @@ own CSS through `--tcw-*` variables and `[data-tcw-part~="name"]` (changed only 
 - [references/events.md](references/events.md) — every chart event, its payload and when it comes (generated from the code).
 - [references/api.md](references/api.md) — every public method of `Chart`, `ChartWidget` and `ChartWidgetGrid`, with what it does (generated from the code).
 - [references/migrate-from-tradingview.md](references/migrate-from-tradingview.md) — moving an app from TradingView's charting library or Lightweight Charts: the MCP tools that map its names and options, its datafeed kept as it is (`feedFromJsApi`, `udfFeed`), and what differs.
-- [references/recipes.md](references/recipes.md) — worked examples: custom data feeds, frameworks, indicators on indicators, a custom indicator, indicators on a long history computed in a worker (`indicatorWorker`), multi-chart layouts.
+- [references/recipes.md](references/recipes.md) — worked examples: custom data feeds, frameworks, indicators on indicators, a custom indicator, an indicator written bar by bar (`@tradecanvas/script`), indicators on a long history computed in a worker (`indicatorWorker`), a paper account and a real broker behind the widget, order flow (footprint, tape, the book), the finance charts, pictures and PDF, a chart drawn with no page (`renderPriceChart`), multi-chart layouts.
 - Docs site: https://tradecanvas.dev/ · API: https://tradecanvas.dev/docs/api
 
 ==============================================================================
@@ -891,12 +924,92 @@ Switching the interval mid-replay keeps the time: the replay waits for the new
 bars and goes on there, fetching the new interval's finer bars itself. Switching the symbol ends a
 replay the paper account trades, since its orders are of the old symbol.
 
+## A real broker behind ChartWidget
+
+Your broker goes in as an `ExecutionAdapter` (`chart.connectExecution(adapter)`): its
+`placeOrder` resolves with the order or rejects with why, and answers a repeat of a
+`clientOrderId` with the order already made, so a press sent twice is one order. The widget
+then keeps orders safe with these options:
+
+- `confirmOrders` (on unless `false`): a trade made in one press (a position closed or
+  reversed, an order from the right-click menu or the depth ladder) asks first, saying side,
+  quantity, price and symbol. The ticket's Place is its own confirmation.
+- `feedQuietAfter` (seconds, 60 unless set): a connected feed that tells nothing for that long
+  no longer counts as live; the status bar says so and the ticket sends no market order. A
+  feed that is not connected also holds back one-press orders and a confirmed bracket or draft.
+- `orderRules` (and `widget.setOrderRules` as the symbol or the session changes): the broker's
+  kinds of order by the exchange's names, its times in force and its lot. The exchange's name
+  goes with the order as `exchangeType`.
+- `ticketPlace`: the order ticket in the dock (`'dock'`, the default) or a dialog (`'dialog'`).
+
+```ts
+import { BinanceAdapter, type ExecutionAdapter } from '@tradecanvas/chart';
+import { ChartWidget } from '@tradecanvas/chart/widget';
+
+declare const broker: ExecutionAdapter; // yours, over the broker's API
+
+const widget = new ChartWidget(document.getElementById('chart')!, {
+  symbol: 'BTCUSDT',
+  timeframe: '1m',
+  adapter: new BinanceAdapter(),
+  confirmOrders: true,
+  feedQuietAfter: 30,
+  ticketPlace: 'dock',
+  orderRules: { orderKinds: [{ code: 'LO', label: 'Limit', type: 'limit' }, { code: 'MTL', type: 'market' }], timesInForce: ['day'], lot: 100 },
+  onReady: (chart) => chart.connectExecution(broker),
+});
+
+// The closing auction takes only its own kind of order:
+widget.setOrderRules({ orderKinds: [{ code: 'ATC', type: 'market' }], timesInForce: ['day'], lot: 100 });
+```
+
+The widget sets the chart's order gate and position guard itself. On a `Chart` of your own,
+set them: `setOrderGate` is asked before a bracket or a draft order confirmed on the plot is
+sent (false: nothing is sent), `setPositionGuard` before a button on a position's line closes
+or reverses it (call `send` to go ahead), and `getFeedTime()` says when the stream last told
+anything (ms, null with bars set by hand). Set on `widget.getChart()`, they replace the
+widget's own.
+
+```ts
+import type { Chart, ExecutionAdapter } from '@tradecanvas/chart';
+
+declare const chart: Chart;
+declare const broker: ExecutionAdapter;
+declare function confirmWithTrader(text: string): Promise<boolean>;
+
+/** How long the stream may tell nothing before its price no longer counts as live. */
+const QUIET_MS = 30_000;
+
+chart.connectExecution(broker);
+chart.setOrderGate(() => {
+  const told = chart.getFeedTime();
+  return told !== null && Date.now() - told < QUIET_MS;
+});
+chart.setPositionGuard((action, positionId, send) => {
+  const what = action === 'positionClose' ? 'Close' : 'Reverse';
+  void confirmWithTrader(`${what} position ${positionId}?`).then((yes) => {
+    if (yes) send();
+  });
+});
+```
+
 ## Another symbol's change beside yours, in percent
 
 ETH's line on BTC's chart, each reading its change since the first bar on
-screen on a percent price scale, and a legend of your own from
+screen on a percent price scale (held at the bar it was on while the chart is
+dragged, moved once the drag is over), and a legend of your own from
 `getCompareValues` (the widget's `addCompareSymbol` does all of this itself).
 Fetch as many bars as the chart has, so the line starts where the chart does.
+The lines follow the price scale: rebased on `'percentage'` and
+`'indexedTo100'`, at their own prices on `'regular'` (the chart's first) and
+`'logarithmic'`, so a line on a price axis reads the other symbol's price;
+there a line near the bars' prices shares the price scale with them, and one
+far from them (ETH beside BTC) goes on the left price scale, fit to the lines
+there alone (`setCompareScale('left' | 'right')` puts every line on one side;
+`'auto'`, the default, places each). A drag on the left scale stretches it alone;
+`resetLeftPriceScale()` or a double-click there fits it again.
+Hence the `setScaleMode('percentage')` below. `setCompareMode` sets the way by
+hand until the scale changes again.
 Renko, Kagi, line break, point & figure and range bars draw no compare lines;
 there `getCompareValues` gives each one's latest close and a null change, and
 the indicators that read another symbol (`compareSymbol`, `compareSymbolPane`,
@@ -1557,7 +1670,12 @@ color: 0 }]` shades between two lines where both have a value: `where:
 'barColor'` paints the candles or OHLC bars it has a value at, in its colour;
 `kind: 'candles'` draws a candle a bar from four fields, `key` the close and
 `candle: { open, high, low }` the rest (`{ key: 'haClose', title: 'HA', color:
-0, kind: 'candles', candle: { open: 'haOpen', high: 'haHigh', low: 'haLow' } }`).
+0, kind: 'candles', candle: { open: 'haOpen', high: 'haHigh', low: 'haLow' } }`);
+`candleShape: 'bar'` draws OHLC bars in the candles' place (a script's
+`candles(title, { shape: 'bar' })`). Colours picked bar by bar from a list
+the indicator makes as it computes (a gradient fill, a wick's or a border's
+own colour) need an output `palette`, which `defineIndicator` does not return:
+see "Colours known only as it computes" below.
 An indicator of your own (`IndicatorBase`) can also return `drawings` with its
 output: labels, lines, boxes and polylines at `{ bar, value }` points (`bar`
 is the place among the chart's bars), `lineFill` between two lines, and tables
@@ -1678,7 +1796,10 @@ To mark some bars (where a line turns, a signal), give them a field and a
 plot of `kind: 'markers'`; leave the field unset on the bars without a mark. `text: 'Buy'` writes
 by each mark, or in it with `shape: 'labelUp'` or `'labelDown'`, and
 `char: 'B'` draws that character as each mark in place of the shape (a
-script's `shape(title, { char: 'B' })` too).
+script's `shape(title, { char: 'B' })` too). `length: { by: 'move', min: 5, max: 60 }` on a plot of arrows (`'arrowUp'`,
+`'arrowDown'`) draws each as long as its bar's `move`, read without its
+sign: the largest among the bars in view is `max` px and the others in
+proportion (a script's `arrows(title).set(value)` does both ways at once).
 It is drawn as a shape, at the value or above or below the bar on the price
 pane, and is not a value: no legend value, no axis tag, no export column.
 Not `'dots'`, which is a line and gets all of those.
@@ -1875,6 +1996,68 @@ const themedLook: Pick<IndicatorDescriptor, 'defaultStyle'> = {
 };
 ```
 
+### Colours known only as it computes: `palette`
+
+`colorBy` picks from the style's colours, which the viewer can change. An
+indicator whose colours come out of its sums (a gradient, a script's colours)
+returns them as `palette: string[]` beside its values, and names a field that
+holds, on each bar, a place in that list. That needs a class of your own
+(`IndicatorBase`): `defineIndicator` returns no palette. The field goes in:
+
+- a plot's or a fill's `paletteBy`: the colour it is drawn in at that bar,
+  over `colorBy`;
+- a fill's `gradient: { top, bottom, topColor, bottomColor }`: four fields,
+  and a bar with all four has its stretch shaded from the colour at
+  `topColor`, at the value under `top`, to the one at `bottomColor`, at the
+  value under `bottom`;
+- a candles plot's `candle: { open, high, low, wickColor, borderColor }`: the
+  colour of each candle's wick and of the border round its body;
+- a markers plot's `textPaletteBy`: the colour its words are written in.
+
+A bar with no place, or one past the end of the list, is drawn as if the
+field were not there.
+
+```ts
+import { IndicatorBase, IndicatorValueMap } from '@tradecanvas/chart';
+import type { DataSeries, IndicatorDescriptor, IndicatorOutput, IndicatorValue } from '@tradecanvas/chart';
+
+/** Red to green: the colours its bars pick from. */
+const SHADES = ['#ef4444', '#f59e0b', '#eab308', '#84cc16', '#22c55e'];
+const LOOKBACK = 20;
+
+/** The close, each bar in a shade of where it sits in the last 20 bars' range. */
+class ShadedClose extends IndicatorBase {
+  descriptor: IndicatorDescriptor = {
+    id: 'shadedClose',
+    name: 'Shaded close',
+    placement: 'overlay',
+    defaultConfig: {},
+    plots: [{ key: 'value', title: 'Close', color: 0, paletteBy: 'shade' }],
+  };
+
+  calculate(data: DataSeries): IndicatorOutput {
+    const values = new IndicatorValueMap();
+    const series: (IndicatorValue | null)[] = data.map((bar, i) => {
+      const window = data.slice(Math.max(0, i - LOOKBACK + 1), i + 1);
+      const hi = Math.max(...window.map((b) => b.high));
+      const lo = Math.min(...window.map((b) => b.low));
+      const share = hi > lo ? (bar.close - lo) / (hi - lo) : 0.5;
+      const point = { value: bar.close, shade: Math.round(share * (SHADES.length - 1)) };
+      values.set(bar.time, point);
+      return point;
+    });
+    return { values, series, palette: SHADES };
+  }
+}
+
+export const shadedClose = new ShadedClose();
+```
+
+A script (`@tradecanvas/script`, below) makes its palette by itself: its
+`fill(a, b).gradient(top, bottom, topColor, bottomColor)`, `candles(title, {
+wickColor, borderColor })` and a shape's `.set(true, color, textColor)` come
+out as these fields.
+
 ### Registered before a saved layout is read
 
 A saved layout names indicators by id: one that isn't registered when the
@@ -1915,6 +2098,23 @@ new ChartWidget(document.getElementById('chart')!, {
   listed together under `label`, before the built-in kinds, and a search for
   the label finds them.
 - **Another indicator** can read its lines, the same plots, as a source.
+
+What else the chart hands an indicator, each only when it asks: `readsSymbol:
+true` in the descriptor gives it the chart's symbol as `config.symbol` (ticker,
+exchange, price step, point value) and computes it again when that changes;
+`readsChartColors: true` gives `config.chartColors` (`{ background, foreground }`)
+and computes again on a new theme; `readsVisibleRange: true` gives
+`config.visibleRange` (`{ from, to }`, times) a moment after the view stops
+moving. On the plugin, `symbolsOf(config)` names other symbols it reads (the
+chart asks the app for them with `symbolSeriesRequest` and hands them to
+`calculate` as `context.symbolSeries(symbol)`), and `intervalsOf(config)` names
+bars at other intervals (`intervalSeriesRequest`, then
+`context.intervalSeries(interval, symbol?)`). Values past the last bar (a line
+drawn some bars on) go in the output's `ahead`, the first a bar after the last.
+A plugin with `connect(host)` sends alerts of its own with
+`host.alert?.(config, [{ time, message, title? }])`, told as the
+`indicatorAlert` event; call it with `?.`, as a chart older than the plugin has
+none.
 
 ```ts
 import type { IndicatorDescriptor, IndicatorGroup } from '@tradecanvas/chart';
@@ -2083,6 +2283,33 @@ async function runSource(source: string): Promise<string | null> {
     return error instanceof ScriptSourceError ? `line ${error.line ?? '?'}: ${error.message}` : String(error);
   }
 }
+```
+
+A script you have as code, but did not write or that may run long, goes to a
+worker through `scriptWorkerIndicator`: a bar that never returns cannot hang
+the page. The worker's module calls `serveScripts([script])`; the page sends
+the bars once, then a bar a tick, and draws what comes back. A request left
+unanswered for `timeoutMs` (5 seconds unless set) stops the worker and the
+script it hung on. `limits` hold in each run: `loopSteps` (the steps one bar
+takes, each counted by a `loop()` call; a million unless set), `arraySize`
+(the numbers one `state.array` holds) and `runMs` (how long one load or tick
+may run). `scriptIndicator(script, { limits })` takes the same on the page's
+own thread, where only a worker stops a bar that never returns.
+
+```ts
+import type { Chart } from '@tradecanvas/chart';
+import { scriptWorkerIndicator, type Script, type ScriptInputs } from '@tradecanvas/script';
+
+declare const chart: Chart;
+declare const emaCross: Script<ScriptInputs>; // a defineScript, imported by the worker's module too
+
+// scripts.worker.ts: import { serveScripts } from '@tradecanvas/script'; serveScripts([emaCross]);
+chart.registerIndicator(scriptWorkerIndicator(emaCross, {
+  spawn: () => new Worker(new URL('./scripts.worker.ts', import.meta.url), { type: 'module' }), // a new worker each call
+  timeoutMs: 5000,
+  limits: { loopSteps: 100_000, runMs: 200 },
+}));
+chart.addIndicator('emaCross');
 ```
 
 A script sends alerts of its own with `alert()` in its setup: `.send(message)`
@@ -2873,7 +3100,7 @@ The published types say more about each field.
 | `bookUpdate` | `{ depth, seq }` | The book fed by `setBookSnapshot` and `applyBookDelta`, as drawn: once a frame at most, however many deltas came in it. Best first on each side. The chart keeps this object until the book changes: read it, do not change it. |
 | `bookStale` | `{ stale }` | The book became out of date, or current again: `setDepthStale`, or a gap waiting for a snapshot. The overlay and the heatmap are drawn faint while it is. |
 | `positionReverse` | `{ positionId }` | The reverse button on a position's tag was pressed. |
-| `chartContextMenu` | `{ area, x, y, price?, time?, pane? }` | A right-click off any drawing, where it landed: only while something listens. |
+| `chartContextMenu` | `{ area, x, y, price?, time?, pane?, side? }` | A right-click off any drawing, where it landed: only while something listens. |
 | `priceAxisAdd` | `{ price, x, y }` | The "+" by the price axis was pressed (`features.priceAxisAddButton`). |
 | `drawingCreate` | `{ id, type, drawn? }` | A drawing was added: drawn, from code, pasted, or brought back by undo or redo (`drawn` says which). |
 | `drawingRemove` | `{ id }` | A drawing was taken off. |
@@ -2912,18 +3139,22 @@ packages/library/README.md
   <a href="https://tradecanvas.dev/"><img src="https://raw.githubusercontent.com/bonguynvan/tradecanvas/main/.github/assets/banner.png" alt="TradeCanvas, the chart engine for trading apps" width="100%"></a>
 </p>
 
-<h3 align="center">Trading charts you own.</h3>
+<h2 align="center">Trading charts you own.</h2>
+
+<p align="center">
+  The open-source chart engine for trading apps: candles to footprints, live feeds, orders on the chart and indicators of your own.<br>
+  MIT-licensed, zero dependencies, served with your app under your brand.
+</p>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/@tradecanvas/chart"><img src="https://img.shields.io/npm/v/@tradecanvas/chart?style=flat-square&labelColor=0b0e13&color=f2a93b&label=npm" alt="npm version"></a>
   <a href="https://www.npmjs.com/package/@tradecanvas/chart"><img src="https://img.shields.io/npm/dm/@tradecanvas/chart?style=flat-square&labelColor=0b0e13&color=3ccf91" alt="npm downloads"></a>
   <a href="https://github.com/bonguynvan/tradecanvas/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/bonguynvan/tradecanvas/ci.yml?branch=main&style=flat-square&labelColor=0b0e13&label=CI" alt="CI status"></a>
-  <a href="https://pkg.pr.new/~/bonguynvan/tradecanvas"><img src="https://pkg.pr.new/badge/bonguynvan/tradecanvas" alt="pkg.pr.new previews"></a>
   <img src="https://img.shields.io/badge/third--party%20deps-0-3ccf91?style=flat-square&labelColor=0b0e13" alt="No third-party dependencies">
   <img src="https://img.shields.io/badge/TypeScript-strict-4c8dff?style=flat-square&labelColor=0b0e13" alt="TypeScript">
   <a href="https://github.com/bonguynvan/tradecanvas/blob/main/LICENSE"><img src="https://img.shields.io/github/license/bonguynvan/tradecanvas?style=flat-square&labelColor=0b0e13&color=a9b0bd" alt="MIT license"></a>
   <a href="https://github.com/bonguynvan/tradecanvas/stargazers"><img src="https://img.shields.io/github/stars/bonguynvan/tradecanvas?style=flat-square&labelColor=0b0e13&color=f2a93b" alt="GitHub stars"></a>
-  <a href="https://github.com/sponsors/bonguynvan"><img src="https://img.shields.io/github/sponsors/bonguynvan?style=flat-square&labelColor=0b0e13&color=db61a2&label=sponsors&logo=githubsponsors&logoColor=db61a2" alt="GitHub Sponsors"></a>
+  <a href="https://discord.gg/6Ghjs9wjUk"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square&amp;logo=discord&amp;logoColor=white&amp;labelColor=0b0e13" alt="Join the TradeCanvas Discord"></a>
 </p>
 
 <p align="center">
@@ -2938,24 +3169,57 @@ packages/library/README.md
   <b>English</b> · <a href="https://github.com/bonguynvan/tradecanvas/blob/main/README.vi.md">Tiếng Việt</a> · <a href="https://github.com/bonguynvan/tradecanvas/blob/main/README.zh-CN.md">简体中文</a> · <a href="https://github.com/bonguynvan/tradecanvas/blob/main/README.ja.md">日本語</a> · <a href="https://github.com/bonguynvan/tradecanvas/blob/main/README.ko.md">한국어</a> · <a href="https://github.com/bonguynvan/tradecanvas/blob/main/README.es.md">Español</a>
 </p>
 
-**TradeCanvas is the open-source chart library for trading apps** ([tradecanvas.dev](https://tradecanvas.dev/)), under the MIT licence. Candlesticks to Renko, 138 indicators, 76 drawing tools, live feeds and orders on the chart, on Canvas 2D or WebGL, with no third-party dependencies. Use the full `ChartWidget`, or build your own interface on the headless `Chart`, in TypeScript, React, Vue or Svelte.
-
-It is a charting engine you own: MIT-licensed, installed from npm and served with your app, fed by your own data, shown under your own brand. No logo on the chart, nothing to apply for, no platform between you and your users. Coming from TradingView's charting library or Lightweight Charts? Keep your datafeed: [moving from TradingView](https://tradecanvas.dev/docs/from-tradingview/).
-
 <p align="center">
   <a href="https://tradecanvas.dev/chart/"><img src="https://raw.githubusercontent.com/bonguynvan/tradecanvas/main/.github/assets/clips/hero.webp" alt="ChartWidget on a live market: EMA 21 and 55 and RSI, the crosshair, and a trend line drawn with the mouse" width="100%"></a>
 </p>
 
-## Highlights
+<table>
+  <tr>
+    <td width="25%" valign="top"><b>Yours</b><br>MIT for everyone, a side project or a broker's app. No logo on the chart, nothing to apply for, no platform between you and your users.</td>
+    <td width="25%" valign="top"><b>Fast</b><br>A million bars panned at 60 fps with WebGL. A live tick in about a microsecond. Ten minutes of a busy feed with flat memory.</td>
+    <td width="25%" valign="top"><b>Complete</b><br>25 chart types, 138 indicators, 76 drawing tools, trading, order flow and a workspace, in one package.</td>
+    <td width="25%" valign="top"><b>Agent-ready</b><br>A skill, an MCP server and the docs in one file, so a coding agent writes against the real API, not a guess.</td>
+  </tr>
+</table>
 
-- **25 chart types, 138 indicators, 76 drawing tools**, indicators on indicators, alerts on lines, undo and redo.
-- **Trading on the chart**: positions with live P&L, orders and stops you drag, a paper broker or your own.
-- **Live data** from Binance, Bybit, Coinbase, Kraken and Upbit, or your own feed in about twenty lines.
-- **Fast**: a million bars panned at 60 fps with WebGL; a live tick in about a microsecond; ten minutes of 30,000 trades a second on a million bars with no memory growth ([soak](https://github.com/bonguynvan/tradecanvas/blob/main/benchmarks/2026-11-03.md)).
-- **A workspace**: grids of charts, layouts, bar replay, backtesting.
-- **Twenty-two more charts** for the pages around the chart: depth, equity curve, waterfall, heatmap and sector map, bars, donut, scatter, histogram, calendar, correlation matrix, gauge, sparkline, an options payoff, curves (a volatility smile, a term structure), box plot, radar, sunburst, stacked area, a 3D surface you turn by dragging (a volatility surface, depth over time), 3D bars, and a backtest dashboard.
-- **On paper, and with no page**: any chart as a sharp picture, printed on its own or saved as a PDF; the price chart and the charts above also draw in Node or a worker, with no browser page.
-- **Yours to shape**: themes, seven looks, 139 switches, plugins; 30 languages; phones and apps.
+## Up and running in a minute
+
+```bash
+npm install @tradecanvas/chart
+```
+
+```typescript
+import { ChartWidget } from '@tradecanvas/chart/widget'
+import { BinanceAdapter } from '@tradecanvas/chart'
+
+new ChartWidget(document.getElementById('chart')!, {
+  symbol: 'BTCUSDT',
+  timeframe: '5m',
+  theme: 'dark',
+  adapter: new BinanceAdapter(), // live data, no API key
+  trading: true,
+})
+```
+
+That is a full trading chart: toolbar, indicators, drawings, alerts and orders on a live market.
+
+Building your own interface? The headless `Chart` takes your bars (`chart.setData(bars)`) and leaves the UI to you. Your own data source is a `DataFeed` of two methods, `getBars` and `subscribeBars`, given as `feed` wherever an adapter goes, and one feed serves any number of charts. For React, Vue and Svelte, `@tradecanvas/react`, `/vue` and `/svelte` wrap it in a component with the same props.
+
+Coming from TradingView's charting library or Lightweight Charts? Keep your datafeed: [moving from TradingView](https://tradecanvas.dev/docs/from-tradingview/).
+
+## What's in the box
+
+| Area | What you get |
+|---|---|
+| **Chart** | 25 chart types, from candles and Heikin-Ashi to Renko, Kagi, Point & Figure, range bars and footprint. 138 indicators, which stack on each other. 76 drawing tools, with alerts on lines. Undo and redo. |
+| **Trade** | Positions with live P&L. Orders, stops and brackets you drag. An order ticket, a depth ladder and an account panel. A paper broker, or your own. |
+| **Order flow** | Footprint bars of buy and sell volume, a tape of trades, volume delta and volume profile. |
+| **Live data** | Binance, Bybit, Coinbase, Kraken and Upbit built in, or your own feed in about twenty lines. |
+| **Scripts** | [`@tradecanvas/script`](https://github.com/bonguynvan/tradecanvas/blob/main/packages/script/README.md): indicators written bar by bar, with plots, fills and gradients, candles, marks, alerts and logs, run on the page or in a worker. |
+| **Workspace** | Grids of up to six linked charts, watchlists, compared symbols, saved layouts, bar replay and backtests. |
+| **Beyond the price chart** | Twenty-two more charts for the pages around it: depth, equity curve, waterfall, heatmap and sector map, donut, calendar, correlation matrix, gauge, options payoff, volatility smile, a 3D surface you turn by dragging, a backtest dashboard and more. |
+| **Anywhere** | Any chart as a sharp picture or a PDF. The price chart drawn in Node or a worker, with no page. Fingers on phones, and inside a WebView, React Native, Capacitor or Tauri. |
+| **Your look** | Seven looks, light or dark, 128 style keys and 139 feature switches. Plugins. 30 languages. |
 
 <table>
   <tr>
@@ -2975,7 +3239,7 @@ It is a charting engine you own: MIT-licensed, installed from npm and served wit
     </td>
     <td width="50%" valign="top">
       <img src="https://raw.githubusercontent.com/bonguynvan/tradecanvas/main/.github/assets/clips/looks.webp" alt="One chart switching between the Graphite, Terminal, Capsule and Studio looks, dark and light">
-      <br><b>Your look</b>: Graphite (a trading desk's neutral chrome, the default), Modern (a code editor's window), Print (paper and ink, kept to the golden ratio), Studio, Terminal, Capsule, Desk (a desktop trading window), light or dark, or your own tokens.
+      <br><b>Your look</b>: Graphite (the default), Modern, Print, Studio, Terminal, Capsule and Desk, light or dark, or your own tokens.
     </td>
   </tr>
   <tr>
@@ -2983,33 +3247,57 @@ It is a charting engine you own: MIT-licensed, installed from npm and served wit
       <img src="https://raw.githubusercontent.com/bonguynvan/tradecanvas/main/.github/assets/clips/phone.webp" alt="The widget on a phone: a finger pans the chart and draws a trend line" width="46%">
     </td>
     <td width="50%" valign="top">
-      <br><b>On phones</b>: a finger pans, zooms, draws and drags orders, and the widget lays itself out for a small screen. It also runs in a WebView, React Native, Capacitor or Tauri.
+      <br><b>On phones</b>: a finger pans, zooms, draws and drags orders, and the widget lays itself out for a small screen.
     </td>
   </tr>
 </table>
 
-## Quick start
+## Write your own indicator
 
-```bash
-npm install @tradecanvas/chart
+State kept from bar to bar, `ta` sums that run one bar at a time, and a live bar run again on each tick, so a tick costs one bar:
+
+```ts
+import { defineScript, scriptIndicator, ta } from '@tradecanvas/script';
+
+const emaCross = defineScript({
+  id: 'emaCross',
+  name: 'EMA Cross',
+  overlay: true,
+  inputs: { fast: { default: 9, kind: 'int', min: 1 }, slow: { default: 21, kind: 'int', min: 1 } },
+  setup({ inputs, plot, shape }) {
+    const fast = ta.ema(inputs.fast);
+    const slow = ta.ema(inputs.slow);
+    const up = ta.crossover();
+    const fastLine = plot('Fast', { color: '#f5c542' });
+    const slowLine = plot('Slow', { color: '#3b82f6' });
+    const mark = shape('Cross up', { shape: 'triangleUp', position: 'belowBar', color: '#22c55e' });
+    return (bar) => {
+      const f = fastLine.set(fast(bar.close));
+      const s = slowLine.set(slow(bar.close));
+      mark.set(up(f, s));
+    };
+  },
+});
+
+chart.registerIndicator(scriptIndicator(emaCross));
+chart.addIndicator('emaCross');
 ```
 
-```typescript
-import { ChartWidget } from '@tradecanvas/chart/widget'
-import { BinanceAdapter } from '@tradecanvas/chart'
+`@tradecanvas/script` is versioned apart from the chart, and its API can still change between minor versions before 1.0.
 
-new ChartWidget(document.getElementById('chart')!, {
-  symbol: 'BTCUSDT',
-  timeframe: '5m',
-  theme: 'dark',
-  adapter: new BinanceAdapter(), // live data, no API key
-  trading: true,
-})
-```
+## Measured, not claimed
 
-The headless `Chart` takes your own bars (`chart.setData(bars)`) and leaves the interface to you. A source of your own is a `DataFeed` of two methods (`getBars`, `subscribeBars`), given as `feed` wherever an adapter goes; one feed serves any number of charts. For React, Vue and Svelte, `@tradecanvas/react`, `/vue` and `/svelte` wrap it in a component with the same props.
+| What | Result |
+|---|---|
+| A million bars, panned with WebGL | 60 fps |
+| A live tick into the chart | about a microsecond |
+| Ten minutes of 30,000 trades a second on a million bars | no memory growth ([soak](https://github.com/bonguynvan/tradecanvas/blob/main/benchmarks/2026-11-03.md)) |
+| A live tick of most built-in indicators on 100,000 bars | 0.03 ms at most, where it took up to 40 ms: only the end of the series is computed again ([3.14.0](https://github.com/bonguynvan/tradecanvas/blob/main/CHANGELOG.md)) |
+| A hundred watchlist rows, each quoted every frame | 0.6 ms a frame |
 
-## AI coding tools
+How it is tested, the limits and the numbers behind each claim are on the [system audit](https://tradecanvas.dev/audit/).
+
+## Built for coding agents
 
 The agent skill in [`skills/tradecanvas`](https://github.com/bonguynvan/tradecanvas/blob/main/skills/tradecanvas/SKILL.md) teaches coding agents the API, with examples that CI type-checks. In Claude Code:
 
@@ -3024,8 +3312,6 @@ Other agents (Cursor, Codex, Copilot and more): `npx skills add bonguynvan/trade
 Install TradeCanvas for me by reading https://tradecanvas.dev/llms.txt
 ```
 
-Without a skill, [`llms.txt`](https://tradecanvas.dev/llms.txt) and [`llms-full.txt`](https://tradecanvas.dev/llms-full.txt) give an assistant the docs in one file. Changing TradeCanvas itself with an agent? [AGENTS.md](https://github.com/bonguynvan/tradecanvas/blob/main/AGENTS.md) holds the repo's rules.
-
 The MCP server `@tradecanvas/mcp` looks up indicators, drawing tools, options, feature switches and style keys in the library's own catalog, and checks an options object before it is used ([set it up in other clients](https://tradecanvas.dev/docs/getting-started/#ai)):
 
 ```bash
@@ -3034,13 +3320,15 @@ claude mcp add tradecanvas -- npx -y @tradecanvas/mcp
 
 On Windows outside WSL: `claude mcp add tradecanvas -- cmd /c npx -y @tradecanvas/mcp`. In Git Bash, which runs the `!` commands of Claude Code on Windows, write `//c`: Git Bash turns `/c` into a path.
 
-Moving an app from TradingView's charting library or Lightweight Charts? The same server maps their options, featuresets, overrides, studies, drawings and methods (`migration_plan`, `migration_lookup`, `convert_widget_options`), and `feedFromJsApi` keeps the datafeed as it is ([Moving from TradingView](https://tradecanvas.dev/docs/from-tradingview/)).
+The same server maps the options, featuresets, overrides, studies, drawings and methods of TradingView's charting library and Lightweight Charts (`migration_plan`, `migration_lookup`, `convert_widget_options`), and `feedFromJsApi` keeps the datafeed as it is.
 
-Measured, not claimed: on 24 tasks an agent with the skill finished every run (48 of 48, and 47 of 48 without it), in 10 turns against 15 and 169k tokens against 221k, and went reading the compiled code in 1 run of 48 against 6 ([the run](https://github.com/bonguynvan/tradecanvas/blob/main/evals/baselines/2026-11-13-sonnet.md), on 2.1.1; the tasks and what they turned up are in [`evals`](https://github.com/bonguynvan/tradecanvas/blob/main/evals/README.md)).
+Without a skill, [`llms.txt`](https://tradecanvas.dev/llms.txt) and [`llms-full.txt`](https://tradecanvas.dev/llms-full.txt) give an assistant the docs in one file. Changing TradeCanvas itself with an agent? [AGENTS.md](https://github.com/bonguynvan/tradecanvas/blob/main/AGENTS.md) holds the repo's rules.
+
+Does it help? On 24 tasks an agent with the skill finished every run (48 of 48, and 47 of 48 without it), in 10 turns against 15 and 169k tokens against 221k, and went reading the compiled code in 1 run of 48 against 6 ([the run](https://github.com/bonguynvan/tradecanvas/blob/main/evals/baselines/2026-11-13-sonnet.md), on 2.1.1; the tasks and what they turned up are in [`evals`](https://github.com/bonguynvan/tradecanvas/blob/main/evals/README.md)).
 
 ## Start from a template
 
-Three small Vite + TypeScript projects to clone and run in a minute, each a GitHub template with a live page:
+Three small Vite + TypeScript projects, each a GitHub template with a live page, to clone and run in a minute:
 
 - **Crypto terminal**: the widget on live Binance data, with a watchlist. [Live](https://tradecanvas.dev/starters/crypto/) · [template](https://github.com/bonguynvan/tradecanvas-starter-crypto)
 - **Stock chart**: NYSE hours, daily bars from a CSV, or your own server through `udfFeed`. [Live](https://tradecanvas.dev/starters/stocks/) · [template](https://github.com/bonguynvan/tradecanvas-starter-stocks)
@@ -3048,19 +3336,29 @@ Three small Vite + TypeScript projects to clone and run in a minute, each a GitH
 
 ## Documentation
 
-[Getting started](https://tradecanvas.dev/docs/getting-started/) · [From TradingView](https://tradecanvas.dev/docs/from-tradingview/) · [API](https://tradecanvas.dev/docs/api/) · [Indicators](https://tradecanvas.dev/docs/indicators/) · [Drawing tools](https://tradecanvas.dev/docs/drawing-tools/) · [Realtime](https://tradecanvas.dev/docs/realtime/) · [Trading](https://tradecanvas.dev/docs/trading/) · [Styling](https://tradecanvas.dev/docs/styling/) · [Frameworks](https://tradecanvas.dev/docs/frameworks/) · [Plugins](https://tradecanvas.dev/docs/plugins/) · [Phones and apps](https://tradecanvas.dev/docs/embed/#mobile-app) · [Performance](https://tradecanvas.dev/docs/performance/)
+[Getting started](https://tradecanvas.dev/docs/getting-started/) · [From TradingView](https://tradecanvas.dev/docs/from-tradingview/) · [API](https://tradecanvas.dev/docs/api/) · [Indicators](https://tradecanvas.dev/docs/indicators/) · [Drawing tools](https://tradecanvas.dev/docs/drawing-tools/) · [Realtime](https://tradecanvas.dev/docs/realtime/) · [Trading](https://tradecanvas.dev/docs/trading/) · [Styling](https://tradecanvas.dev/docs/styling/) · [Frameworks](https://tradecanvas.dev/docs/frameworks/) · [Plugins](https://tradecanvas.dev/docs/plugins/) · [Phones and apps](https://tradecanvas.dev/docs/embed/#mobile-app) · [Performance](https://tradecanvas.dev/docs/performance/) · [From 2.x to 3.x](https://tradecanvas.dev/docs/migration-3/)
 
-The docs are written in English; most pages are also in Tiếng Việt, 简体中文, 日本語, 한국어 and Español, and a page not yet in your language shows in English. Measurements, limits and how it is tested are on the [system audit](https://tradecanvas.dev/audit/).
+The docs are written in English; most pages are also in Tiếng Việt, 简体中文, 日本語, 한국어 and Español, and a page not yet in your language shows in English.
 
-## More
+## Packages
 
-- **Packages**: [`@tradecanvas/chart`](https://www.npmjs.com/package/@tradecanvas/chart) (the chart and the widget), [`react`](https://www.npmjs.com/package/@tradecanvas/react) · [`vue`](https://www.npmjs.com/package/@tradecanvas/vue) · [`svelte`](https://www.npmjs.com/package/@tradecanvas/svelte), and [`analytics`](https://www.npmjs.com/package/@tradecanvas/analytics) for backtests, [`script`](https://www.npmjs.com/package/@tradecanvas/script) for indicators written bar by bar, and [`mcp`](https://www.npmjs.com/package/@tradecanvas/mcp) for coding agents.
-- **Previews**: every pull request and commit on `main` is on [pkg.pr.new](https://pkg.pr.new/~/bonguynvan/tradecanvas), installable before a release.
-- **Browsers**: Chrome 80+, Edge 80+, Firefox 80+, Safari 14+.
-- **Licence**: MIT, one licence for everyone, a personal project or a company's product: no logo to show, nothing to apply for.
+| Package | What it is |
+|---|---|
+| [`@tradecanvas/chart`](https://www.npmjs.com/package/@tradecanvas/chart) | The chart, the widget and the grid |
+| [`@tradecanvas/react`](https://www.npmjs.com/package/@tradecanvas/react) · [`vue`](https://www.npmjs.com/package/@tradecanvas/vue) · [`svelte`](https://www.npmjs.com/package/@tradecanvas/svelte) | Components with the same props |
+| [`@tradecanvas/script`](https://www.npmjs.com/package/@tradecanvas/script) | Indicators written bar by bar |
+| [`@tradecanvas/analytics`](https://www.npmjs.com/package/@tradecanvas/analytics) | Backtests, strategies, risk metrics |
+| [`@tradecanvas/mcp`](https://www.npmjs.com/package/@tradecanvas/mcp) | The MCP server for coding agents |
+
+The versions differ by package. `chart`, `core`, `commons`, `analytics` and `mcp` are released together on one version line (3.x). `script` has a line of its own (0.x), and each of its releases depends on the `core` and `commons` of the same release. `react`, `vue` and `svelte` are on 2.0.x, and each of their releases depends on the `chart` of the same release. These dependencies are exact versions, so install the latest of each.
+
+Every pull request and commit on `main` is on [pkg.pr.new](https://pkg.pr.new/~/bonguynvan/tradecanvas), installable before a release. Browsers: Chrome 80+, Edge 80+, Firefox 80+, Safari 14+.
+
+## Community
+
+- **Questions** in [Discussions](https://github.com/bonguynvan/tradecanvas/discussions), bugs in the issues, and [CONTRIBUTING.md](https://github.com/bonguynvan/tradecanvas/blob/main/CONTRIBUTING.md) for pull requests. Security issues: [SECURITY.md](https://github.com/bonguynvan/tradecanvas/blob/main/SECURITY.md).
 - **For businesses**: the [For businesses](https://tradecanvas.dev/business/) page answers an IT review. business@tradecanvas.dev
 - **Related**: [bo-grid](https://github.com/bonguynvan/bo-grid), a fast Svelte data grid for the table half of a trading desk.
-- **Contributing**: questions in [Discussions](https://github.com/bonguynvan/tradecanvas/discussions), bugs in the issues, and [CONTRIBUTING.md](https://github.com/bonguynvan/tradecanvas/blob/main/CONTRIBUTING.md) for pull requests. Security issues: [SECURITY.md](https://github.com/bonguynvan/tradecanvas/blob/main/SECURITY.md).
 - **Sponsor**: TradeCanvas is free and built in the open; [GitHub Sponsors](https://github.com/sponsors/bonguynvan) keeps it going.
 
-[MIT](https://github.com/bonguynvan/tradecanvas/blob/main/LICENSE)
+[MIT](https://github.com/bonguynvan/tradecanvas/blob/main/LICENSE): one licence for everyone, a personal project or a company's product.

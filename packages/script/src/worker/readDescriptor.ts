@@ -3,13 +3,16 @@ import type {
   IndicatorCandleFields,
   IndicatorDescriptor,
   IndicatorFill,
+  IndicatorFillGradient,
   IndicatorInputSpec,
   IndicatorLevelLook,
+  IndicatorMarkLength,
   IndicatorPlot,
 } from '@tradecanvas/commons';
 import { MAX_MARK_CHAR, MAX_MARK_TEXT, isMarkChar } from '../outputs.js';
 
 const PLACEMENTS = ['overlay', 'panel'] as const;
+const CANDLE_SHAPES = ['candle', 'bar'] as const;
 const PLOT_KINDS = ['line', 'histogram', 'dots', 'step', 'markers', 'background', 'area', 'barColor', 'candles'] as const;
 const MARKER_SHAPES = ['dot', 'triangleUp', 'triangleDown', 'arrowUp', 'arrowDown', 'square', 'diamond', 'cross', 'xCross', 'labelUp', 'labelDown'] as const;
 const MARKER_POSITIONS = ['value', 'aboveBar', 'belowBar', 'top', 'bottom'] as const;
@@ -62,16 +65,18 @@ function shape<T>(fields: { [K in keyof T]-?: Read<NonNullable<T[K]>> }, needed:
   };
 }
 
-type ScriptPlot = Pick<IndicatorPlot, 'key' | 'title' | 'color' | 'kind' | 'shape' | 'position' | 'width' | 'paletteBy' | 'opacity' | 'char' | 'text' | 'textColor' | 'size' | 'candle' | 'base' | 'join' | 'trackPrice'>;
-type ScriptFill = Pick<IndicatorFill, 'between' | 'color' | 'opacity' | 'paletteBy' | 'where' | 'acrossGaps'>;
+type ScriptPlot = Pick<IndicatorPlot, 'key' | 'title' | 'color' | 'kind' | 'shape' | 'position' | 'width' | 'paletteBy' | 'textPaletteBy' | 'opacity' | 'char' | 'text' | 'textColor' | 'size' | 'length' | 'candle' | 'candleShape' | 'base' | 'join' | 'trackPrice'>;
+type ScriptFill = Pick<IndicatorFill, 'between' | 'color' | 'opacity' | 'paletteBy' | 'gradient' | 'where' | 'acrossGaps'>;
 type ScriptDescriptor = Pick<
   IndicatorDescriptor,
   'name' | 'placement' | 'defaultConfig' | 'plots' | 'fills' | 'shortName' | 'levels' | 'levelLooks' | 'inputs' | 'alertConditions' | 'readsExchangeTimeZone' | 'readsInterval' | 'readsSymbol' | 'readsChartColors' | 'readsVisibleRange'
 > & { defaultStyle?: { colors?: string[] } };
 
 const plot = shape<ScriptPlot>({
-  key: text, title: text, color: place, kind: one(PLOT_KINDS), shape: one(MARKER_SHAPES), position: one(MARKER_POSITIONS), width: number, paletteBy: text, opacity: number, char: glyph, text: words, textColor: text, size: number, base: number, join: flag, trackPrice: flag,
-  candle: shape<IndicatorCandleFields>({ open: text, high: text, low: text }, ['open', 'high', 'low']),
+  key: text, title: text, color: place, kind: one(PLOT_KINDS), shape: one(MARKER_SHAPES), position: one(MARKER_POSITIONS), width: number, paletteBy: text, textPaletteBy: text, opacity: number, char: glyph, text: words, textColor: text, size: number, base: number, join: flag, trackPrice: flag,
+  candle: shape<IndicatorCandleFields>({ open: text, high: text, low: text, wickColor: text, borderColor: text }, ['open', 'high', 'low']),
+  candleShape: one(CANDLE_SHAPES),
+  length: shape<IndicatorMarkLength>({ by: text, min: number, max: number }, ['by']),
 }, ['key', 'title', 'color']);
 
 const between: Read<readonly [string, string]> = (value, at) => {
@@ -96,7 +101,10 @@ const descriptor = shape<ScriptDescriptor>({
   placement: one(PLACEMENTS),
   defaultConfig: each(param),
   plots: list(plot),
-  fills: list(shape<ScriptFill>({ between, color: place, opacity: number, paletteBy: text, where: text, acrossGaps: flag }, ['between', 'color'])),
+  fills: list(shape<ScriptFill>({
+    between, color: place, opacity: number, paletteBy: text, where: text, acrossGaps: flag,
+    gradient: shape<IndicatorFillGradient>({ top: text, bottom: text, topColor: text, bottomColor: text }, ['top', 'bottom', 'topColor', 'bottomColor']),
+  }, ['between', 'color'])),
   shortName: text,
   levels: list(number),
   levelLooks: list(shape<IndicatorLevelLook>({ price: number, color: text, lineStyle: one(LINE_STYLES), width: number, title: text }, ['price'])),

@@ -75,6 +75,8 @@ export interface CompareValue {
 export class CompareRenderer {
   private symbols = new Map<string, CompareSymbol>();
   private mode: 'percent' | 'absolute' = 'percent';
+  /** The lines read on a scale of their own (the left one): see `setOwnScale`. */
+  private own: ReadonlySet<string> = new Set();
   private store = new SymbolSeriesStore();
   /** Each series' closes on the main bars, for the main series it was worked out for. */
   private aligned = new Map<string, { main: DataSeries; data: DataSeries; length: number; lastTime: number; closes: Float64Array }>();
@@ -96,6 +98,20 @@ export class CompareRenderer {
 
   getMode(): 'percent' | 'absolute' {
     return this.mode;
+  }
+
+  /**
+   * The lines read on a scale of their own beside the chart's (the left
+   * one), by id: `render` draws them on the scale it is given for them, the
+   * rest on the chart's. None by default.
+   */
+  setOwnScale(ids: Iterable<string>): void {
+    this.own = new Set(ids);
+  }
+
+  /** Whether `id`'s line is read on a scale of its own: see `setOwnScale`. */
+  onOwnScale(id: string): boolean {
+    return this.own.has(id);
   }
 
   addSymbol(symbol: CompareSymbol): void {
@@ -135,30 +151,57 @@ export class CompareRenderer {
 
   /**
    * The prices the visible compare lines reach on the main scale (rebased in
-   * percent mode), for the auto scale; null with none on screen.
+   * percent mode), for the auto scale; null with none on screen. `which`
+   * takes only the lines on a scale of their own (`'own'`) or only the rest
+   * (`'shared'`): see `setOwnScale`.
    */
-  getPriceRange(mainData: DataSeries, viewport: ViewportState): { min: number; max: number } | null {
+  getPriceRange(mainData: DataSeries, viewport: ViewportState, which: 'all' | 'own' | 'shared' = 'all'): { min: number; max: number } | null {
     let min = Infinity;
     let max = -Infinity;
     for (const sym of this.symbols.values()) {
-      if (!sym.visible || sym.data.length === 0) continue;
-      const line = this.line(sym, mainData, viewport);
-      if (!line) continue;
-      for (let i = line.from; i <= line.to; i++) {
-        const price = line.priceAt(i);
-        if (price === null) continue;
-        if (price < min) min = price;
-        if (price > max) max = price;
-      }
+      if (which !== 'all' && this.own.has(sym.id) !== (which === 'own')) continue;
+      const span = this.lineRange(sym, mainData, viewport);
+      if (!span) continue;
+      if (span.min < min) min = span.min;
+      if (span.max > max) max = span.max;
     }
     return min <= max ? { min, max } : null;
   }
 
+  /** The prices `id`'s line reaches on screen, as `getPriceRange` reads them; null when it is hidden or has no point there. */
+  getSymbolRange(id: string, mainData: DataSeries, viewport: ViewportState): { min: number; max: number } | null {
+    const sym = this.symbols.get(id);
+    return sym ? this.lineRange(sym, mainData, viewport) : null;
+  }
+
+  private lineRange(sym: CompareSymbol, mainData: DataSeries, viewport: ViewportState): { min: number; max: number } | null {
+    if (!sym.visible || sym.data.length === 0) return null;
+    const line = this.line(sym, mainData, viewport);
+    if (!line) return null;
+    let min = Infinity;
+    let max = -Infinity;
+    for (let i = line.from; i <= line.to; i++) {
+      const price = line.priceAt(i);
+      if (price === null) continue;
+      if (price < min) min = price;
+      if (price > max) max = price;
+    }
+    return min <= max ? { min, max } : null;
+  }
+
+  /**
+   * Draw the lines and their names. `lines` is the scale the lines on a
+   * scale of their own (`setOwnScale`) are read on, the left one: its own
+   * price range over the same plot and bars; without it they are drawn on
+   * the chart's own (`viewport`), as the rest always are. The alerts their
+   * names keep clear of stay on the chart's own.
+   */
   render(
     ctx: CanvasRenderingContext2D,
     mainData: DataSeries,
     viewport: ViewportState,
     theme: Theme,
+    lines: ViewportState = viewport,
   ): void {
     if (this.symbols.size === 0 || mainData.length === 0) return;
 
@@ -173,7 +216,7 @@ export class CompareRenderer {
     const ends: LineEnd[] = [];
     for (const sym of this.symbols.values()) {
       if (!sym.visible || sym.data.length === 0) continue;
-      const end = this.renderSymbol(ctx, sym, mainData, viewport);
+      const end = this.renderSymbol(ctx, sym, mainData, this.own.has(sym.id) ? lines : viewport);
       if (end) ends.push({ sym, ...end });
     }
     this.renderLabels(ctx, ends, viewport, theme);
@@ -268,22 +311,29 @@ export class CompareRenderer {
   }
 
   /**
-   * Where `sym`'s line starts on screen: its first bar there with a close
-   * (`base`), its close then, and the main price it starts at in percent
-   * mode, the percent scale's baseline (the first main close on screen).
+   * Where `sym`'s line is rebased: its close at the bar the percent scale's
+   * baseline is at (`base`: the first on screen, or the one held while the
+   * chart is dragged, `scaleBaseIndex`), else at its first bar with a close
+   * from there; and the main price it starts at in percent mode, that
+   * baseline. `from` and `to`: the bars on screen, which the line crosses,
+   * the ones before a held bar too.
    */
   private anchor(sym: CompareSymbol, mainData: DataSeries, viewport: ViewportState):
-    { closes: Float64Array; base: number; to: number; mainBase: number; symBase: number } | null {
+    { closes: Float64Array; base: number; from: number; to: number; mainBase: number; symBase: number } | null {
     const closes = this.closesOn(sym, mainData);
     const from = Math.max(0, viewport.visibleRange.from);
     const to = Math.min(mainData.length - 1, viewport.visibleRange.to);
+    const held = viewport.scaleBaseIndex;
+    const start = held !== undefined && held >= 0 && held < mainData.length ? held : from;
+    // Held (it may be off screen), the line may start past the screen; else at a bar in view.
+    const last = held === undefined ? to : mainData.length - 1;
     let base = -1;
-    for (let i = from; i <= to; i++) {
+    for (let i = start; i <= last; i++) {
       if (Number.isFinite(closes[i]) && closes[i] !== 0 && mainData[i].close !== 0) { base = i; break; }
     }
     if (base < 0) return null;
-    const mainBase = viewport.scaleBaseline || mainData[from]?.close || mainData[base].close;
-    return { closes, base, to, mainBase, symBase: closes[base] };
+    const mainBase = viewport.scaleBaseline || mainData[start]?.close || mainData[base].close;
+    return { closes, base, from, to, mainBase, symBase: closes[base] };
   }
 
   /** The visible stretch of `sym`'s line and its price at each main bar there. */
@@ -294,11 +344,12 @@ export class CompareRenderer {
     const { closes, mainBase, symBase } = anchor;
     const percent = this.mode === 'percent';
     return {
-      from: anchor.base,
+      from: anchor.from,
       to: anchor.to,
       priceAt: (i) => {
         const c = closes[i];
-        if (!Number.isFinite(c)) return null;
+        // No close, or one of 0, which no line starts at either.
+        if (!Number.isFinite(c) || c === 0) return null;
         return percent ? mainBase * (c / symBase) : c;
       },
     };

@@ -1,6 +1,8 @@
 import type {
+  IndicatorCandleFields,
   IndicatorDescriptor,
   IndicatorFill,
+  IndicatorFillGradient,
   IndicatorLayer,
   IndicatorMarkerPosition,
   IndicatorOutput,
@@ -15,8 +17,10 @@ import { LinePen, fillDenseBand, isDenseSlots } from './linePen.js';
 import { breaksBetween } from './periods.js';
 import { paintBars, type BarShape } from './barPaint.js';
 import { drawMarks, drawnAsLabels, type MarkWords } from './marks.js';
-import { drawCandles } from './candlePlot.js';
-import { finite } from './values.js';
+import { lengthsInView } from './markLength.js';
+import { drawCandles, type CandleInks } from './candlePlot.js';
+import { anyShaded, drawGradientFill, gradientAt, hasGradient, type BarGradient } from './fillGradient.js';
+import { finite, isIndex } from './values.js';
 
 /** Room left above and below the values in an auto-fitted pane, as a share of their span. */
 const PANE_PADDING = 0.1;
@@ -111,9 +115,16 @@ export function plotLook(style: Pick<ResolvedIndicatorStyle, 'plots'>, key: stri
 /** A plot or a fill that may be coloured bar by bar. */
 export type BarColoring = Pick<IndicatorPlot, 'color' | 'colorBy' | 'paletteBy'>;
 
-/** Whether `index` is a place in a list of `count`. */
-const isIndex = (index: number | undefined, count: number): index is number =>
-  index !== undefined && Number.isInteger(index) && index >= 0 && index < count;
+/** The colours a candles plot's bars give their wicks and borders, or null: it names no field for either, or there is no palette to read them in. */
+function candleInks(fields: IndicatorCandleFields, palette: readonly string[] | undefined): CandleInks | null {
+  if (!palette || (fields.wickColor === undefined && fields.borderColor === undefined)) return null;
+  const inkAt = (field: string | undefined) => (val: IndicatorValue) => {
+    const index = field === undefined ? undefined : val[field];
+    // A colour a worker's answer had refused is an empty place: no colour of its own.
+    return isIndex(index, palette.length) && palette[index] !== '' ? palette[index] : undefined;
+  };
+  return { wick: inkAt(fields.wickColor), border: inkAt(fields.borderColor) };
+}
 
 /** Whether a plot or a fill is coloured bar by bar. */
 export function isColoredByBar(item: BarColoring): boolean {
@@ -138,6 +149,16 @@ export function colorAtBar(item: BarColoring, style: Pick<ResolvedIndicatorStyle
     if (isIndex(index, style.colors.length)) return style.colors[index];
   }
   return own;
+}
+
+/** The colour a markers plot's words have at a point, by its `textPaletteBy`: none where the bar gives them none; undefined for a plot whose words are not coloured bar by bar. */
+function wordsColorOf(plot: IndicatorPlot, palette: readonly string[] | undefined): ((val: IndicatorValue) => string | undefined) | undefined {
+  const field = plot.textPaletteBy;
+  if (field === undefined || !palette) return undefined;
+  return (val) => {
+    const index = val[field];
+    return isIndex(index, palette.length) ? palette[index] : undefined;
+  };
 }
 
 /** The colour `plot` is drawn in at `val`: the one its `paletteBy` or `colorBy` names, or its down colour on a down bar of a two-tone plot. */
@@ -355,16 +376,21 @@ function drawPlots(
     const shown = where === undefined ? null : (point: Point) => finite(point, where) !== undefined;
     // Looked for once a fill, not once a colour.
     const ends = fill.acrossGaps === true ? gapEnds(whole.output, whole.base, fill.between, from, to) : null;
+    // The stretches shaded from one colour to another, and the plain fill on the others.
+    const graded = gradedBars(fill.gradient, output.palette, series, from, to, ends?.after?.point);
+    const plain = graded ? (point: Point) => !graded.has(point) && (!shown || shown(point)) : shown;
+    if (graded) drawGradientFill(ctx, series, fill.between, from, to, viewport, toY, (point) => graded.has(point) && (!shown || shown(point)), graded.at, shade, ends);
     if (!isColoredByBar(fill)) {
-      drawFill(ctx, series, fill.between, from, to, viewport, toY, shade(colorAtBar(fill, style, undefined, null)), shown, ends);
+      drawFill(ctx, series, fill.between, from, to, viewport, toY, shade(colorAtBar(fill, style, undefined, null)), plain, ends);
       continue;
     }
     const colorOf = (point: Point) => colorAtBar(fill, style, output.palette, point);
-    const colors = colorsIn(from, to, (i) => colorOf(series[i]));
+    // A bar shaded from one colour to another has no plain colour to pass over the bars for.
+    const colors = colorsIn(from, to, (i) => (graded?.has(series[i]) ? null : colorOf(series[i])));
     // A stretch that leaves the view across a gap takes the colour of the bar it ends on, past the last in view.
-    const beyond = ends?.after ? colorOf(ends.after.point) : null;
+    const beyond = ends?.after && !graded?.has(ends.after.point) ? colorOf(ends.after.point) : null;
     for (const color of beyond === null || colors.includes(beyond) ? colors : [...colors, beyond]) {
-      drawFill(ctx, series, fill.between, from, to, viewport, toY, shade(color), (point) => colorOf(point) === color && (!shown || shown(point)), ends);
+      drawFill(ctx, series, fill.between, from, to, viewport, toY, shade(color), (point) => colorOf(point) === color && (!plain || plain(point)), ends);
     }
   }
   for (let n = 0; n < plots.length; n++) {
@@ -386,6 +412,9 @@ function drawPlots(
       const labels = kind === 'markers' && drawnAsLabels(plot, style.plots?.[plot.key], viewport);
       const passes = labels ? [{ color: style.colors[plot.color] ?? style.colors[0], take: null }] : plotPasses(plot, style, output.palette, series, from, to);
       const colorOf = (val: IndicatorValue) => plotColor(plot, style, val, output.palette);
+      const inkOf = kind === 'markers' ? wordsColorOf(plot, output.palette) : undefined;
+      // Measured once a plot, not once a colour: its arrows are on one scale.
+      const lengthOf = kind === 'markers' ? lengthsInView(plot.length, series, from, to) : undefined;
       for (const { color, take } of passes) {
         const every = take ?? EVERY;
         if (kind === 'histogram') drawHistogram(ctx, series, plot.key, from, to, viewport, toY, color, every, baseOf(plot));
@@ -394,10 +423,11 @@ function drawPlots(
           if (plot.join) drawPath(ctx, series, plot.key, from, to, viewport, toY, color, width, false, take, dash, breaks);
           drawDots(ctx, series, plot.key, from, to, viewport, toY, color, every);
         }
-        else if (kind === 'markers') drawMarks({ ctx, output, series, plot, own: style.plots?.[plot.key], from, to, viewport, toY, color, colorOf, take: every, position: markerPosition(plot, pricePane), words });
+        else if (kind === 'markers') drawMarks({ ctx, output, series, plot, own: style.plots?.[plot.key], from, to, viewport, toY, color, colorOf, inkOf, lengthOf, take: every, position: markerPosition(plot, pricePane), words });
         else if (kind === 'barColor') drawBarColors(ctx, series, plot.key, from, to, viewport, color, every, barShape);
         else if (kind === 'candles') {
-          if (plot.candle) drawCandles(ctx, series, plot.key, plot.candle, from, to, viewport, toY, color, every);
+          // A shape it does not know is a candle.
+          if (plot.candle) drawCandles(ctx, series, plot.key, plot.candle, from, to, viewport, toY, color, every, plot.candleShape === 'bar' ? 'bar' : 'candle', candleInks(plot.candle, output.palette));
         }
         else if (kind === 'area') {
           drawArea(ctx, series, plot.key, from, to, viewport, toY, fadeBy(color, plot.opacity ?? AREA_OPACITY), take, breaks, baseOf(plot));
@@ -509,6 +539,21 @@ type Point = IndicatorValue | null | undefined;
 type Take = (val: IndicatorValue) => boolean;
 
 const EVERY: Take = () => true;
+
+/**
+ * The bars of a fill whose stretch is shaded from one colour to another,
+ * and in what, or null: the fill names no gradient, or no bar drawn has
+ * one, as for a script's fill that asks for none, and it is drawn as plain
+ * as before.
+ */
+function gradedBars(
+  fields: IndicatorFillGradient | undefined, palette: readonly string[] | undefined,
+  series: Series, from: number, to: number, beyond: Point,
+): { has: (point: Point) => boolean; at: (point: Point) => BarGradient | null } | null {
+  if (!fields || !palette) return null;
+  const has = (point: Point) => hasGradient(fields, palette, point);
+  return anyShaded(series, from, to, beyond, has) ? { has, at: (point) => gradientAt(fields, palette, point) } : null;
+}
 
 /**
  * The colours `colorAt` gives the bars from `from` to `to`, each once; a bar

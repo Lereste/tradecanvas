@@ -4,7 +4,7 @@ Where TradeCanvas is, and where it is going. This is a direction, not a
 promise of dates: what ships is in the [changelog](./CHANGELOG.md), and what
 a release is checked against is in [AGENTS.md](./AGENTS.md).
 
-Last reviewed for 3.13 (December 2026).
+Last reviewed for 3.14 (December 2026).
 
 ## Where it is
 
@@ -24,7 +24,7 @@ have shipped. What the library has today:
   languages, seven looks, a touch layout for phones, and grids of charts.
 - **Around the chart**: twenty-two finance charts, and the price chart drawn
   with no page, in Node or a worker.
-- **Scripts**: `@tradecanvas/script`, indicators written bar by bar, at 0.12.
+- **Scripts**: `@tradecanvas/script`, indicators written bar by bar, at 0.13.
 - **Wrappers** for React, Vue and Svelte.
 - **For coding agents**: a skill, an MCP server, the docs in one file, and
   evals that measure what an agent needs to get a task right
@@ -59,9 +59,8 @@ In this order.
    - Fixes for the major before the current one, for a time this file names
      once it is decided.
    - This file reviewed with each minor release.
-3. **Scripts to 1.0, and a way in from Pine Script.** `@tradecanvas/script`
-   with its interface frozen, and a converter from a Pine script to one of
-   ours, under the same MIT licence as the rest.
+3. **Scripts to 1.0.** `@tradecanvas/script` with its interface frozen:
+   a script written for 1.0 runs unchanged on every 1.x.
 4. **Data beyond crypto.** The built-in feeds are five crypto exchanges; a
    stock chart is fed from a CSV or a server of your own. Feeds for stock and
    forex data that people already pay for.

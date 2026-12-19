@@ -1142,6 +1142,74 @@ describe('RenderEngine — overlay value tags on the price axis', () => {
   });
 });
 
+describe('RenderEngine — compare lines on the left scale', () => {
+  /**
+   * A frame with two compare lines: B, its last close 12.5, on the left
+   * scale (0 to 20) when `own`, and C, its last close 51.5, which stays on
+   * the price scale; the renderer's calls and the texts written.
+   */
+  function frame(own: boolean, more?: (ctx: RenderContext) => void): { calls: unknown[][]; texts: string[]; left: ViewportState } {
+    const { ctx } = makeContext();
+    const left = { ...ctx.viewport, priceRange: { min: 0, max: 20 } } as ViewportState;
+    const render = vi.fn();
+    ctx.data = [{ time: 0, open: 50, high: 50, low: 50, close: 50, volume: 1 }];
+    ctx.compareRenderer = {
+      render,
+      valuesAt: () => [
+        { id: 'b', label: 'B', color: '#f00', visible: true, close: 12.5, change: null, stale: false },
+        { id: 'c', label: 'C', color: '#0f0', visible: true, close: 51.5, change: null, stale: false },
+      ],
+      onOwnScale: (id: string) => id === 'b',
+    } as unknown as RenderContext['compareRenderer'];
+    if (own) Object.assign(ctx, { leftViewport: left, compareViewport: left, leftAxisWidth: 60 });
+    more?.(ctx);
+    engine.setRenderContext(ctx);
+    engine.start();
+    engine.requestRender(LayerType.Main);
+    const fillText = vi.fn();
+    engine.layerManager.getLayer(LayerType.Main)!.ctx.fillText = fillText;
+    runFrame();
+    return { calls: render.mock.calls, texts: fillText.mock.calls.map((call) => String(call[0])), left };
+  }
+
+  it('draws them on the left scale when they have it, and tags there the latest close of those on it alone', () => {
+    const { calls, texts, left } = frame(true);
+    expect(calls[0][4]).toBe(left);
+    expect(texts).toContain('12.50');
+    expect(texts).not.toContain('51.50');
+  });
+
+  it('gives the left scale’s labels room under its tags, as the price scale’s do', () => {
+    const axisRender = vi.fn();
+    const { left } = frame(true, (ctx) => { ctx.leftPriceAxis = { render: axisRender } as unknown as RenderContext['leftPriceAxis']; });
+    const avoid = axisRender.mock.calls[0][4] as { y: number; half: number }[];
+    expect(avoid).toHaveLength(1);
+    expect(avoid[0].y).toBeCloseTo(left.chartRect.y + left.chartRect.height * (1 - 12.5 / 20), 0);
+  });
+
+  it('tags another symbol’s line on the left scale, as a compare line, with the overlays’ value tags off', () => {
+    const asked: unknown[][] = [];
+    const { texts } = frame(true, (ctx) => {
+      ctx.indicatorValueLabels = false;
+      ctx.indicatorEngine = {
+        ...fakeIndicators([]),
+        getLatestOverlayValues: (...args: unknown[]) => {
+          asked.push(args);
+          return args[0] === 'left' && args[1] === true ? [{ value: 7, color: '#00f' }] : [];
+        },
+      } as unknown as RenderContext['indicatorEngine'];
+    });
+    expect(asked).toContainEqual(['left', true]);
+    expect(texts).toContain('7.00');
+  });
+
+  it('draws them on the price scale, with no tag, when they do not', () => {
+    const { calls, texts } = frame(false);
+    expect(calls[0]).toHaveLength(4);
+    expect(texts).not.toContain('12.50');
+  });
+});
+
 describe('RenderEngine — tags on the price axis', () => {
   /** The last price, the bid and ask and a position, all at about 50 (y 100 on this plot). */
   function crowded(align?: boolean) {

@@ -236,23 +236,28 @@ calculate(data, config, context) {
     (<code>shape</code>: <code>'dot'</code>, <code>'triangleUp'</code>, <code>'arrowUp'</code>, <code>'cross'</code>,
     <code>'labelUp'</code>…) on the bars where the field
     has a value, at it, at the top or the bottom of the pane, or, on the price pane, above or below the bar
-    (<code>position</code>), with its <code>text</code> by it or, in a label, in it (<code>textColor</code>), each <code>size</code> px across (2 to 40) until the viewer sets a size of their own, a character in place of the shape with <code>char: 'B'</code> (<code>size</code> is then its height), or <code>'background'</code>, the pane's whole height behind each bar with a value, drawn
+    (<code>position</code>), with its <code>text</code> by it or, in a label, in it (<code>textColor</code>), each <code>size</code> px across (2 to 40) until the viewer sets a size of their own, a character in place of the shape with <code>char: 'B'</code> (<code>size</code> is then its height), an arrow as long as its bar's measure with <code>length: {'{'} by, min, max {'}'}</code> (<code>by</code> names the output field of the measure, read without its sign: the largest among the bars in view is <code>max</code> px long, 60 unless set, and the others in proportion, none under <code>min</code>, 5 unless set; two plots that name one field are on one scale), or <code>'background'</code>, the pane's whole height behind each bar with a value, drawn
     behind the bars and the levels, at the plot's <code>opacity</code> (0.1 unless set), <code>'area'</code>, a line with
     the space down to zero shaded under it, or <code>'barColor'</code>, the price bars painted in its colour on the bars
     it has a value at, over candles and OHLC bars and under every line (another chart type, the left scale, a pane of
     its own, and a zoom below a pixel a bar show the bars as they are), or <code>'candles'</code>, a candle a bar of
     four fields: <code>candle: {'{'} open, high, low {'}'}</code> names three and <code>key</code> is the close
     (Heikin-Ashi of the prices in a pane, a spread's candles). A bar without all four has none, its pane is fitted to
-    the highs and the lows, and its value in the legend is the close. <code>color</code> is an index into the style's colours; <code>tone</code> and
+    the highs and the lows, and its value in the legend is the close; <code>candleShape: 'bar'</code> draws OHLC bars in the candles' place. <code>candle.wickColor</code> and <code>candle.borderColor</code> name the output fields that hold, on each bar, the place in the output's <code>palette</code> of the colour of the candle's wick and of the border round its body; a bar without one has its wick in the body's colour and no border. <code>color</code> is an index into the style's colours; <code>tone</code> and
     <code>downColor</code> draw a plot in two colours; <code>colorBy</code> names a field that holds, bar by bar,
     the index of the colour to draw in there, and <code>paletteBy</code> one that indexes the output's own
-    <code>palette</code> (colours known only as it runs). A line's stretch takes the colour of the bar it ends on.
+    <code>palette</code> (colours known only as it runs); a markers plot's <code>textPaletteBy</code> names one
+    for the colour of each bar's words, over its <code>textColor</code>. A line's stretch takes the colour of the bar it ends on.
     <code>width</code>, <code>lineStyle</code>, <code>opacity</code> and <code>breakOn</code> set a line's look.
     <code>base</code> is the value a histogram's columns grow from, up or down, and an area is shaded to (zero unless
     set; a histogram's pane keeps it in view), <code>join: true</code> draws a line through a plot's dots, and
     <code>trackPrice: true</code> a dotted line across the pane at the plot's last value, in the colour it has there.
     <code>fills</code> shade between two plots, coloured bar by bar the same way; a colour see-through of its own
-    (<code>#rrggbbaa</code>) keeps its alpha, times the fill's <code>opacity</code>.</li>
+    (<code>#rrggbbaa</code>) keeps its alpha, times the fill's <code>opacity</code>. A fill's
+    <code>gradient: {'{'} top, bottom, topColor, bottomColor {'}'}</code> names four output fields, and the stretch that
+    ends on a bar with all four is shaded from one colour to another, up and down: the palette's colour at
+    <code>topColor</code> at the value under <code>top</code>, the one at <code>bottomColor</code> at the value under
+    <code>bottom</code>. A bar without them is shaded plain.</li>
   <li><strong>Inputs</strong> say how each input in <code>defaultConfig</code> is edited: <code>kind</code>,
     <code>label</code>, <code>min</code>, <code>max</code>, <code>step</code>, and a choice's <code>options</code>, plain or
     with a label for each (<code>{'{ value, label }'}</code>). <code>{'{ source: true }'}</code> lets it run on another

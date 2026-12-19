@@ -76,7 +76,49 @@ export interface IndicatorCandleFields {
   open: string;
   high: string;
   low: string;
+  /**
+   * The output field that holds, on each bar, the index into the output's
+   * `palette` of the colour of the candle's wick, over and under its body.
+   * A bar without it, or with no place in the palette, has its wick in the
+   * body's colour. Zoomed out below a pixel a bar, where a candle is a line
+   * from its low to its high, the line is in this colour. An OHLC bar
+   * (`candleShape: 'bar'`) is in its one colour.
+   */
+  wickColor?: string;
+  /**
+   * The output field that holds, on each bar, the index into the output's
+   * `palette` of the colour of the body's border, a pixel wide inside the
+   * body's rectangle. A bar without it, or with no place in the palette,
+   * has none: its body is all in the body's colour. A body too thin for an
+   * inside is all border.
+   */
+  borderColor?: string;
 }
+
+/**
+ * How long a markers plot's arrows are, bar by bar: each as long as its
+ * bar's measure against the largest among the bars in view.
+ */
+export interface IndicatorMarkLength {
+  /**
+   * The output field that holds each bar's measure, read without its sign.
+   * The largest is looked for on every bar in view that has the field,
+   * marked by this plot or not: two plots that name one field (arrows up
+   * and arrows down) are on one scale.
+   */
+  by: string;
+  /** The shortest an arrow is drawn, in CSS pixels from its tip to its tail (2 to 200); default 5, or `max` when that is less. */
+  min?: number;
+  /** How long the arrow of the largest measure in view is, in CSS pixels (to 200, no less than a `min` that is set); default 60. */
+  max?: number;
+}
+
+/**
+ * What a candles plot draws on each bar: a candle, or an OHLC bar (a line
+ * from the low to the high, a tick to its left at the open and one to its
+ * right at the close).
+ */
+export type IndicatorCandleShape = 'candle' | 'bar';
 
 /**
  * One series an indicator draws from a field of its output: a line, a
@@ -94,6 +136,13 @@ export interface IndicatorPlot {
   kind?: IndicatorPlotKind;
   /** For `kind: 'candles'`: the output fields of each candle's open, high and low; `key` is its close. */
   candle?: IndicatorCandleFields;
+  /**
+   * For `kind: 'candles'`: `'bar'` draws an OHLC bar on each bar in place
+   * of a candle, as the chart draws its own bars; default `'candle'`.
+   * Zoomed out below a pixel a bar, either is a line from the low to the
+   * high.
+   */
+  candleShape?: IndicatorCandleShape;
   /** For `kind: 'markers'`: the shape of its marks; default `'dot'`. */
   shape?: IndicatorMarkerShape;
   /** For `kind: 'markers'`: where a mark goes on its bar; default `'value'`. */
@@ -117,11 +166,37 @@ export interface IndicatorPlot {
   /** Their colour; unset: the chart's text colour, or one that reads on a label's bubble. */
   textColor?: string;
   /**
+   * For `kind: 'markers'`: its words coloured bar by bar, in colours of
+   * their own: an output field that holds, at each bar, the index into the
+   * output's `palette` the words by that bar's mark are written in. A bar
+   * without it, or with no colour at that index, has `textColor`, or what
+   * words have with none. Words given a colour are written by a mark that
+   * is not seen too; words in a colour that is not seen are not written.
+   */
+  textPaletteBy?: string;
+  /**
    * For `kind: 'markers'`: its marks, in CSS pixels across (2 to 40), until
    * the viewer sets a size of their own; unset: as wide as the bars allow,
    * 4 to 8 px. A label with words is as large as its words.
    */
   size?: number;
+  /**
+   * For `kind: 'markers'` drawn as arrows (`'arrowUp'`, `'arrowDown'`):
+   * each arrow as long as its bar's measure, the largest in view `max`
+   * long and the others in proportion, none under `min`. Its head stays as
+   * wide as a mark, and it is placed as a mark of its length: over or
+   * under its bar, the end by the bar a gap from it and the other away; on
+   * an inverted scale it turns over with its side, and points at its bar
+   * still. A bar without a measure has an arrow the size of a mark. The
+   * lengths are for the marks drawn as arrows, the plot's shape or the
+   * viewer's pick: another shape, or a `char`, is drawn as without them.
+   * The lengths change as the view moves: they compare the bars in view,
+   * and zoomed out below a pixel a bar the longest of a pixel column is
+   * the one drawn.
+   * An arrow longer than the room its pane has for it is cut at the pane's
+   * edge.
+   */
+  length?: IndicatorMarkLength;
   /**
    * Two-tone: drawn bar by bar in `color` or `downColor`, by the value's
    * sign (`'sign'`, zero counts as up) or by another output field that is
@@ -181,6 +256,22 @@ export interface IndicatorPlot {
   breakOn?: string;
 }
 
+/**
+ * A fill shaded from one colour to another, bar by bar: the output fields
+ * that hold, at each bar, the two values it runs between and the index
+ * into the output's `palette` of the colour at each.
+ */
+export interface IndicatorFillGradient {
+  /** The value the first colour is at. */
+  top: string;
+  /** The value the second colour is at. */
+  bottom: string;
+  /** The colour at `top`, and beyond it. */
+  topColor: string;
+  /** The colour at `bottom`, and beyond it. */
+  bottomColor: string;
+}
+
 /** A shaded area between two of an indicator's plots (a channel's band). */
 export interface IndicatorFill {
   /** The keys of the two plots it fills between; only where both have a value. */
@@ -198,6 +289,19 @@ export interface IndicatorFill {
   colorBy?: string;
   /** As a plot's `paletteBy`: an index into the output's `palette` at each bar, over `colorBy`. */
   paletteBy?: string;
+  /**
+   * Shaded from one colour to another, up and down, on the bars that say
+   * so: the stretch that ends on a bar with all four of these fields runs
+   * from its top colour at its top value to its bottom colour at its bottom
+   * value, and is in that colour beyond each, whichever of the two values
+   * is the higher. The values need not be the plots': a band may take the
+   * part of a wider gradient it stands in. A bar without one of the four,
+   * or whose colour is no place in the palette, is shaded plain, as its
+   * `paletteBy`, its `colorBy` or `color` says. Zoomed out below a pixel a
+   * bar, a pixel column is shaded whole, as the last bar in it with the
+   * four says.
+   */
+  gradient?: IndicatorFillGradient;
   /**
    * An output field that says where it is shaded: only the stretches that
    * end on a bar with a number under it (the last bars alone, a session).

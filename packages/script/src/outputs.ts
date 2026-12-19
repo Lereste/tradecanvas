@@ -1,8 +1,10 @@
-import type { IndicatorDrawing, IndicatorMarkerShape, LineStyle } from '@tradecanvas/commons';
+import type { IndicatorCandleShape, IndicatorDrawing, IndicatorMarkerShape, LineStyle } from '@tradecanvas/commons';
 import type { ScriptDrawings } from './drawings.js';
 import type { ScriptLimit } from './limits.js';
 import { colorColumn, flagColumn, floatColumn, type Column } from './Column.js';
 import type {
+  ArrowHandle,
+  ArrowOptions,
   BarColorHandle,
   BarColorOptions,
   AlertConditionHandle,
@@ -51,9 +53,19 @@ export interface ShapeDeclaration extends ShiftDeclaration {
   readonly size?: number;
 }
 
+export interface ArrowDeclaration extends ShiftDeclaration {
+  readonly title: string;
+  readonly upColor?: string;
+  readonly downColor?: string;
+  readonly minLength?: number;
+  readonly maxLength?: number;
+}
+
 export interface CandleDeclaration extends ShiftDeclaration {
   readonly title: string;
   readonly color?: string;
+  /** `'bar'` for OHLC bars; left out for candles. */
+  readonly shape?: IndicatorCandleShape;
 }
 
 export interface LevelDeclaration {
@@ -87,6 +99,7 @@ export interface ScriptDeclarations {
   readonly overlay: boolean;
   readonly plots: readonly PlotDeclaration[];
   readonly shapes: readonly ShapeDeclaration[];
+  readonly arrows: readonly ArrowDeclaration[];
   readonly candles: readonly CandleDeclaration[];
   readonly levels: readonly LevelDeclaration[];
   readonly fills: readonly FillDeclaration[];
@@ -113,6 +126,16 @@ export interface ShapeOutput extends ShapeDeclaration {
   readonly on: Uint8Array;
   /** Each bar's colour: 0 for the mark's own. */
   readonly colors: BarColors;
+  /** The colour of each bar's words: 0 for the mark's text colour. */
+  readonly textColors: BarColors;
+}
+
+/** An arrow a bar, by its value: NaN where a bar has none. */
+export interface ArrowOutput extends ArrowDeclaration {
+  /** Over 0 for an arrow up, under 0 for one down; 0 and NaN for none. */
+  readonly values: Float64Array;
+  /** Each bar's colour: 0 for its side's own. */
+  readonly colors: BarColors;
 }
 
 /** A candle a bar: NaN in any of the four where a bar has none. */
@@ -123,11 +146,27 @@ export interface CandleOutput extends CandleDeclaration {
   readonly close: Float64Array;
   /** Each bar's colour: 0 for the candles' own. */
   readonly colors: BarColors;
+  /** Each bar's wick's colour, 0 for the body's: left out until a bar has one. */
+  readonly wickColors?: BarColors;
+  /** Each bar's border's colour, 0 for none: left out until a bar has one. */
+  readonly borderColors?: BarColors;
+}
+
+/** The gradient a fill's bars asked for: NaN and 0 on a bar that asked for none. */
+export interface FillGradientOutput {
+  /** The value each bar's first colour is at. */
+  readonly top: Float64Array;
+  /** The value each bar's second colour is at. */
+  readonly bottom: Float64Array;
+  readonly topColors: BarColors;
+  readonly bottomColors: BarColors;
 }
 
 export interface FillOutput extends FillDeclaration {
   /** Each bar's colour: 0 for the fill's own. */
   readonly colors: BarColors;
+  /** Left out until a bar asks for one. */
+  readonly gradient?: FillGradientOutput;
 }
 
 export interface BackgroundOutput extends BackgroundDeclaration {
@@ -155,6 +194,7 @@ export interface ScriptOutput {
   readonly length: number;
   readonly plots: readonly PlotOutput[];
   readonly shapes: readonly ShapeOutput[];
+  readonly arrows: readonly ArrowOutput[];
   readonly candles: readonly CandleOutput[];
   readonly levels: readonly LevelDeclaration[];
   readonly fills: readonly FillOutput[];
@@ -209,12 +249,22 @@ interface ShapeSlot {
   declaration: ShapeDeclaration;
   on: Column<Uint8Array>;
   colors: Column<Uint16Array>;
+  textColors: Column<Uint16Array>;
+}
+
+interface ArrowSlot {
+  declaration: ArrowDeclaration;
+  values: Column<Float64Array>;
+  colors: Column<Uint16Array>;
 }
 
 interface CandleSlot {
   declaration: CandleDeclaration;
   prices: readonly [Column<Float64Array>, Column<Float64Array>, Column<Float64Array>, Column<Float64Array>];
   colors: Column<Uint16Array>;
+  /** Made when a bar first has a wick or a border in a colour of its own. */
+  wickColors?: Column<Uint16Array>;
+  borderColors?: Column<Uint16Array>;
 }
 
 interface ColorSlot<D> {
@@ -222,13 +272,34 @@ interface ColorSlot<D> {
   colors: Column<Uint16Array>;
 }
 
+/** A fill's gradient, a bar each: made when a bar first asks for one. */
+interface GradientSlot {
+  top: Column<Float64Array>;
+  bottom: Column<Float64Array>;
+  topColors: Column<Uint16Array>;
+  bottomColors: Column<Uint16Array>;
+}
+
+interface FillSlot extends ColorSlot<FillDeclaration> {
+  gradient?: GradientSlot;
+}
+
+/** A bar's gradient taken away. */
+function clearGradient(gradient: GradientSlot, bar: number): void {
+  gradient.top.set(bar, Number.NaN);
+  gradient.bottom.set(bar, Number.NaN);
+  gradient.topColors.set(bar, 0);
+  gradient.bottomColors.set(bar, 0);
+}
+
 /** The plots, marks, fills, backgrounds and levels a script declares, and what its bars set in them. */
 export class Outputs {
   private readonly plots: PlotSlot[] = [];
   private readonly handles = new Map<PlotHandle, number>();
   private readonly shapes: ShapeSlot[] = [];
+  private readonly arrowSlots: ArrowSlot[] = [];
   private readonly candleSlots: CandleSlot[] = [];
-  private readonly fills: ColorSlot<FillDeclaration>[] = [];
+  private readonly fills: FillSlot[] = [];
   private readonly backgrounds: ColorSlot<BackgroundDeclaration>[] = [];
   private readonly conditions: { declaration: AlertConditionDeclaration; on: Column<Uint8Array> }[] = [];
   private readonly barColorSlots: ColorSlot<ShiftDeclaration>[] = [];
@@ -247,12 +318,22 @@ export class Outputs {
       for (const shape of this.shapes) {
         shape.on.set(bar, 0);
         shape.colors.set(bar, 0);
+        shape.textColors.set(bar, 0);
+      }
+      for (const arrow of this.arrowSlots) {
+        arrow.values.set(bar, Number.NaN);
+        arrow.colors.set(bar, 0);
       }
       for (const candle of this.candleSlots) {
         for (const price of candle.prices) price.set(bar, Number.NaN);
         candle.colors.set(bar, 0);
+        candle.wickColors?.set(bar, 0);
+        candle.borderColors?.set(bar, 0);
       }
-      for (const fill of this.fills) fill.colors.set(bar, 0);
+      for (const fill of this.fills) {
+        fill.colors.set(bar, 0);
+        if (fill.gradient) clearGradient(fill.gradient, bar);
+      }
       for (const background of this.backgrounds) background.colors.set(bar, 0);
       for (const condition of this.conditions) condition.on.set(bar, 0);
       for (const painted of this.barColorSlots) painted.colors.set(bar, 0);
@@ -329,32 +410,74 @@ export class Outputs {
       },
       on: flagColumn(),
       colors: colorColumn(),
+      textColors: colorColumn(),
     };
     this.shapes.push(slot);
     return {
-      set: (on, color) => {
+      set: (on, color, textColor) => {
         slot.on.set(this.scope.bar, on ? 1 : 0);
         slot.colors.set(this.scope.bar, on && color !== undefined ? this.colorIndex(color) : 0);
+        // A shape with no words has none to colour: its bars keep no colour for them.
+        slot.textColors.set(this.scope.bar, on && textColor !== undefined && options.text ? this.colorIndex(textColor) : 0);
         return on;
+      },
+    };
+  }
+
+  arrows(title: string, options: ArrowOptions = {}): ArrowHandle {
+    this.declaring('arrows');
+    const { minLength, maxLength } = options;
+    if (minLength !== undefined && !isLength(minLength)) throw new RangeError('arrows: its minLength is a number of pixels above 0');
+    if (maxLength !== undefined && !isLength(maxLength)) throw new RangeError('arrows: its maxLength is a number of pixels above 0');
+    if (minLength !== undefined && maxLength !== undefined && maxLength < minLength) throw new RangeError('arrows: its maxLength is no less than its minLength');
+    const slot: ArrowSlot = {
+      declaration: {
+        title,
+        ...(options.upColor ? { upColor: options.upColor } : {}),
+        ...(options.downColor ? { downColor: options.downColor } : {}),
+        ...(minLength !== undefined ? { minLength } : {}),
+        ...(maxLength !== undefined ? { maxLength } : {}),
+        ...shiftOf('arrows', options),
+      },
+      values: floatColumn(),
+      colors: colorColumn(),
+    };
+    this.arrowSlots.push(slot);
+    return {
+      set: (value, color) => {
+        // A bar at 0 has no arrow, and so no colour to keep.
+        const drawn = Number.isFinite(value) && value !== 0;
+        slot.values.set(this.scope.bar, Number.isFinite(value) ? value : Number.NaN);
+        slot.colors.set(this.scope.bar, drawn && color !== undefined ? this.colorIndex(color) : 0);
+        return value;
       },
     };
   }
 
   candles(title: string, options: CandleOptions = {}): CandleHandle {
     this.declaring('candles');
+    if (options.shape !== undefined && options.shape !== 'candle' && options.shape !== 'bar') throw new RangeError("candles: its shape is 'candle' or 'bar'");
     const slot: CandleSlot = {
-      declaration: { title, ...(options.color ? { color: options.color } : {}), ...shiftOf('candles', options) },
+      declaration: { title, ...(options.color ? { color: options.color } : {}), ...(options.shape === 'bar' ? { shape: 'bar' } : {}), ...shiftOf('candles', options) },
       prices: [floatColumn(), floatColumn(), floatColumn(), floatColumn()],
       colors: colorColumn(),
     };
     this.candleSlots.push(slot);
     return {
-      set: (open, high, low, close, color) => {
+      set: (open, high, low, close, color, wickColor, borderColor) => {
         const values = [open, high, low, close];
         // A candle is all four or none: one missing leaves the bar without it.
         const whole = values.every(Number.isFinite);
         slot.prices.forEach((price, i) => price.set(this.scope.bar, whole ? values[i] : Number.NaN));
         slot.colors.set(this.scope.bar, whole && color !== undefined ? this.colorIndex(color) : 0);
+        // An OHLC bar has no wick or border apart from itself.
+        if (options.shape === 'bar') return;
+        const wick = whole ? wickColor ?? options.wickColor : undefined;
+        const border = whole ? borderColor ?? options.borderColor : undefined;
+        if (wick !== undefined) slot.wickColors ??= colorColumn();
+        if (border !== undefined) slot.borderColors ??= colorColumn();
+        slot.wickColors?.set(this.scope.bar, wick === undefined ? 0 : this.colorIndex(wick));
+        slot.borderColors?.set(this.scope.bar, border === undefined ? 0 : this.colorIndex(border));
       },
     };
   }
@@ -364,7 +487,7 @@ export class Outputs {
     const first = this.handles.get(a);
     const second = this.handles.get(b);
     if (first === undefined || second === undefined) throw new Error('fill is between two plots of the same script');
-    const slot: ColorSlot<FillDeclaration> = {
+    const slot: FillSlot = {
       declaration: {
         between: [first, second],
         ...(options.color ? { color: options.color } : {}),
@@ -377,6 +500,19 @@ export class Outputs {
     return {
       set: (color) => {
         slot.colors.set(this.scope.bar, color === undefined ? 0 : this.colorIndex(color));
+      },
+      gradient: (top, bottom, topColor, bottomColor) => {
+        const gradient = (slot.gradient ??= { top: floatColumn(), bottom: floatColumn(), topColors: colorColumn(), bottomColors: colorColumn() });
+        const { bar } = this.scope;
+        // Both values or none: a gradient needs its two ends.
+        if (!(Number.isFinite(top) && Number.isFinite(bottom))) {
+          clearGradient(gradient, bar);
+          return;
+        }
+        gradient.top.set(bar, top);
+        gradient.bottom.set(bar, bottom);
+        gradient.topColors.set(bar, this.colorIndex(topColor));
+        gradient.bottomColors.set(bar, this.colorIndex(bottomColor));
       },
     };
   }
@@ -432,6 +568,7 @@ export class Outputs {
       overlay,
       plots: this.plots.map((p) => p.declaration),
       shapes: this.shapes.map((s) => s.declaration),
+      arrows: this.arrowSlots.map((a) => a.declaration),
       candles: this.candleSlots.map((c) => c.declaration),
       levels: [...this.levels],
       fills: this.fills.map((f) => f.declaration),
@@ -446,12 +583,19 @@ export class Outputs {
     return {
       length,
       plots: this.plots.map((p) => ({ ...p.declaration, values: p.values.view(length), colors: p.colors.view(length) })),
-      shapes: this.shapes.map((s) => ({ ...s.declaration, on: s.on.view(length), colors: s.colors.view(length) })),
-      candles: this.candleSlots.map(({ declaration, prices: [open, high, low, close], colors }) => ({
+      shapes: this.shapes.map((s) => ({ ...s.declaration, on: s.on.view(length), colors: s.colors.view(length), textColors: s.textColors.view(length) })),
+      arrows: this.arrowSlots.map((a) => ({ ...a.declaration, values: a.values.view(length), colors: a.colors.view(length) })),
+      candles: this.candleSlots.map(({ declaration, prices: [open, high, low, close], colors, wickColors, borderColors }) => ({
         ...declaration, open: open.view(length), high: high.view(length), low: low.view(length), close: close.view(length), colors: colors.view(length),
+        ...(wickColors ? { wickColors: wickColors.view(length) } : {}),
+        ...(borderColors ? { borderColors: borderColors.view(length) } : {}),
       })),
       levels: [...this.levels],
-      fills: this.fills.map((f) => ({ ...f.declaration, colors: f.colors.view(length) })),
+      fills: this.fills.map(({ declaration, colors, gradient }) => ({
+        ...declaration,
+        colors: colors.view(length),
+        ...(gradient ? { gradient: { top: gradient.top.view(length), bottom: gradient.bottom.view(length), topColors: gradient.topColors.view(length), bottomColors: gradient.bottomColors.view(length) } } : {}),
+      })),
       backgrounds: this.backgrounds.map((b) => ({ ...b.declaration, colors: b.colors.view(length) })),
       barColors: this.barColorSlots.map((painted) => painted.colors.view(length)),
       barColorShifts: this.barColorSlots.map((painted) => painted.declaration),

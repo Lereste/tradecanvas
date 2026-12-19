@@ -148,7 +148,9 @@ chart.getVisibleTimeRange()             // { from, to }: the first and last bars
   can rebase its labels against the first visible bar — <code>percentage</code>
   shows % change, <code>indexedTo100</code> rebases the baseline to 100. Regular,
   percentage, and indexed share the same linear geometry; only the labels
-  differ. Settable from the chart-settings panel or directly:
+  differ. While the chart is dragged the baseline stays at the bar it was on, so the labels and the
+  lines rebased on it (percent compares, a pane in percent) slide with the bars; it moves to the first
+  visible bar once the drag is over, a flick's coasting too. Settable from the chart-settings panel or directly:
 </p>
 <pre><code>{`chart.setScaleMode('percentage')   // axis labels: +12.34% from first visible bar
 chart.setScaleMode('indexedTo100') // first visible bar reads as 100
@@ -284,7 +286,7 @@ new ChartWidget(host, { trading: true, priceLimitOrder: ['reference', 'ceiling',
   (<code>symbolsOf</code>); give them again after a timeframe change. <code>correlation</code> (of the closes)
   and <code>correlationlog</code> (of bar-to-bar returns) read the other symbol the same way, from −1 to 1.
 </p>
-<pre><code>{`chart.addCompareSymbol('eth', 'ETHUSDT', ethBars, '#7c4dff')   // percent change, on this scale
+<pre><code>{`chart.addCompareSymbol('eth', 'ETHUSDT', ethBars, '#7c4dff')   // on this scale: its price, or its change on a % scale
 chart.addIndicator('compareSymbol', { symbol: 'ETHUSDT' }, 'bottom', { scale: 'left' })  // own scale
 chart.addIndicator('compareSymbolPane', { symbol: 'ETHUSDT' })                         // own pane, own scale
 chart.addIndicator('spread', { symbol: 'ETHUSDT', mode: 'ratio' })                      // own pane
@@ -298,13 +300,40 @@ chart.setPaneScale(spreadId, { percent: true })     // a pane in percent of its 
   A percent line starts at the chart's own close on the first bar on screen, the price a percent
   scale reads 0% at, from the other symbol's own first bar there; one whose bars begin later
   starts at 0% too. With the price scale in percent (<code>chart.setScaleMode('percentage')</code>)
-  each line then reads its own change since the first bar on screen, which moves as you pan.
+  each line then reads its own change since the first bar on screen, which moves to the first bar on
+  screen once a drag of the chart is over (during the drag it stays put, and the lines slide with the bars).
   Its label is at its end. <code>chart.getCompareValues(barIndex?)</code> gives each line at a
   bar (the last by default), for a legend of your own: <code>{'{'} id, label, color, visible, close, change, stale {'}'}</code>, where <code>close</code> is the
   other symbol's close at or before the bar and <code>change</code> its change in percent, as
   its line reads. Past the other symbol's last bar (bars you fetched once, the chart streaming
   on) it gives its last close, with <code>stale: true</code>. <code>chart.setCompareVisible(id, false)</code>
   hides a line and leaves it out of the auto scale.
+</p>
+<p>
+  The lines follow the price scale. On a percentage or indexed-to-100 scale each line is rebased as
+  above; on a regular or logarithmic one, the chart's first, each is drawn at its own price
+  (<code>setCompareMode('absolute')</code>), so it reads the other symbol's real price, not its change put
+  onto this one's. At their prices each line is placed by them: one near the bars' prices on screen (one
+  market on two exchanges) shares the price scale with the bars, so the gap between the two reads as it
+  is; one far from them goes on the left price scale, which shows by itself, fit to the lines there alone
+  and tagged with each one's latest close, and the price scale is left to the bars: ETH at 1,600 beside
+  BTC at 45,000 is drawn across the plot, not as a flat line under BTC's bars squeezed into the top. A line
+  shares the price scale when, on one scale fit to it and the bars, the bars would keep at least 40% of
+  its height (a quiet line within their prices always does: it stays the flat line it is, not stretched to
+  the plot's height on a scale of its own), and leaves it under 25%, so a scroll near the line does not
+  throw it from scale to scale.
+  That is <code>'auto'</code>, the default; <code>chart.setCompareScale('left')</code> puts every line on
+  the left scale, <code>'right'</code> every line on the price scale, and <code>getCompareScale()</code>
+  says which. <code>chart.setCompareMode(mode)</code> sets the way by hand until
+  the scale changes again.
+</p>
+<p>
+  A drag on the left scale, while it reads lines of its own (compare lines, overlays on it),
+  stretches it and leaves the price scale as it is; a double-click on it, or
+  <code>chart.resetLeftPriceScale()</code>, fits it again. The stretch stays while its lines scroll off
+  screen and back; other lines on it start as fit. Its tags give its labels room, as the price scale's do, and a compare added on a
+  scale of its own (an indicator) is tagged there as a compare line is, with the indicators' value
+  tags off. On a percent or indexed scale the last price's tag reads as the scale does.
 </p>
 <p>
   Renko, Kagi, Line Break, P&amp;F and Range Bars draw no compare lines: their bars only count on from
@@ -331,7 +360,8 @@ chart.setCompareVisible('eth', false)  // hidden, and out of the auto scale`}</c
   ChartWidget puts the price scale in percent while a symbol is compared in percent, and back to
   the scale you had once the last one goes. A logarithmic, percentage or indexed-to-100 scale is
   left as it is, and a scale you pick while comparing (the status bar's % or log, the chart's
-  menu, the settings) stays, also after the last compare goes. The percent scale is never saved:
+  menu, the settings) stays, also after the last compare goes; with % turned off each line is at its own
+  price, and turned back on at its change. The percent scale is never saved:
   a layout and a shared link keep your own. The legend lists each symbol compared in percent
   above the indicators, marked in its line's colour, with its price and its change at the bar under the
   cursor (the last bar otherwise), an eye to hide it and a button to take it off. Its bars are fetched as deep as the
@@ -1248,6 +1278,8 @@ await widget.addCompareSymbol('ETHUSDT', 'scale')  // its bars first; nothing ad
 // or drive the chart directly with your own data
 chart.addCompareSymbol('ETHUSDT', 'ETH', ethBars, '#627eea')
 chart.setCompareMode('percent')      // 'percent' | 'absolute'
+chart.setCompareScale('right')       // at their prices: placed by them ('auto', default), all 'left' or all 'right'
+chart.resetLeftPriceScale()          // the left scale fit again after a drag stretched it
 chart.setScaleMode('percentage')     // each line's change, read on the axis
 chart.removeCompareSymbol('ETHUSDT')`}</code></pre>
 

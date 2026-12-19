@@ -670,14 +670,14 @@ describe('ChartWidget: the day’s ceiling, reference and floor in the ticket', 
   });
 });
 
-// HOSE's ticket offered Market, Limit, Stop and Stop-limit, good till cancelled: the exchange takes LO, ATO, ATC and MP, for the day.
+// HOSE's ticket offered Market, Limit, Stop and Stop-limit, good till cancelled: the exchange takes LO, ATO, ATC and MTL, for the day.
 describe('ChartWidget: the broker’s order rules', () => {
   const HOSE = {
     orderKinds: [
       { code: 'LO', type: 'limit' as const },
       { code: 'ATO', type: 'market' as const },
       { code: 'ATC', type: 'market' as const },
-      { code: 'MP', label: 'MP (market)', type: 'market' as const },
+      { code: 'MTL', label: 'MTL (market)', type: 'market' as const },
     ],
     timesInForce: ['day' as const],
     lot: 100,
@@ -690,7 +690,7 @@ describe('ChartWidget: the broker’s order rules', () => {
   it('offers the kinds the broker gives, by their own names, and the times in force it takes', () => {
     widget = new ChartWidget(host, { symbol: 'VNM', trading: true, orderRules: HOSE });
     trading().openOrderTicket(95);
-    expect(kinds().map((k) => k.textContent)).toEqual(['LO', 'ATO', 'ATC', 'MP (market)']);
+    expect(kinds().map((k) => k.textContent)).toEqual(['LO', 'ATO', 'ATC', 'MTL (market)']);
     // A price under the market starts as the kind that waits there.
     expect(kinds().find((k) => k.getAttribute('aria-checked') === 'true')?.textContent).toBe('LO');
     expect(times()).toEqual(['Day']);
@@ -766,7 +766,7 @@ describe('ChartWidget: the broker’s order rules', () => {
     trading().openOrderTicket(95);
     place().click();
     (widget as unknown as Rules).setOrderRules({ orderKinds: [{ code: 'ATC', type: 'market' }], timesInForce: ['day'] });
-    expect(kinds().map((k) => k.textContent)).toEqual(['LO', 'ATO', 'ATC', 'MP (market)']);
+    expect(kinds().map((k) => k.textContent)).toEqual(['LO', 'ATO', 'ATC', 'MTL (market)']);
     FakeChart.last.emit('executionError', { message: 'no', command: 'orderPlace', clientOrderId: FakeChart.last.placed[0].clientOrderId, cause: 'no' });
     expect(kinds().map((k) => k.textContent)).toEqual(['ATC']);
   });
@@ -822,6 +822,37 @@ describe('ChartWidget: the ticket says what its button does', () => {
     free = 120;
     (trading() as unknown as { refreshAccount(): void }).refreshAccount();
     expect(available()).toMatch(/^120(\.00)? USD$/);
+  });
+
+  it('writes money in the decimals of the market’s currency: dong have none, whatever the price step', () => {
+    widget = new ChartWidget(host, { symbol: 'VNM', trading: true });
+    (FakeChart.last as unknown as { market: object }).market = { currency: 'VND' };
+    (FakeChart.last as unknown as { getAccount: () => unknown }).getAccount = () => ({ balance: 5e8, equity: 5e8, unrealisedPnl: 0, freeMargin: 5e8 });
+    trading().openOrderTicket();
+    expect(host.querySelector('.tcw-ticket-summary-row[data-row="available"] .tcw-ticket-figure')?.textContent).toMatch(/^500[,.]000[,.]000$/);
+  });
+
+  it('takes the account’s currency where the market names none', () => {
+    widget = new ChartWidget(host, { symbol: 'VNM', trading: true });
+    (FakeChart.last as unknown as { getAccount: () => unknown }).getAccount = () => ({ balance: 5e8, equity: 5e8, unrealisedPnl: 0, freeMargin: 5e8, currency: 'VND' });
+    trading().openOrderTicket();
+    expect(host.querySelector('.tcw-ticket-summary-row[data-row="available"] .tcw-ticket-figure')?.textContent).toMatch(/^500[,.]000[,.]000 VND$/);
+  });
+
+  it('writes what the account has free in the account’s currency, not the market’s', () => {
+    widget = new ChartWidget(host, { symbol: 'VNM', trading: true });
+    (FakeChart.last as unknown as { market: object }).market = { currency: 'VND' };
+    (FakeChart.last as unknown as { getAccount: () => unknown }).getAccount = () => ({ balance: 500, equity: 500, unrealisedPnl: 0, freeMargin: 500, currency: 'USD' });
+    trading().openOrderTicket();
+    expect(host.querySelector('.tcw-ticket-summary-row[data-row="available"] .tcw-ticket-figure')?.textContent).toMatch(/^500\.00 USD$/);
+  });
+
+  it('keeps the price step’s decimals, two at most, for a currency written in cents', () => {
+    widget = new ChartWidget(host, { symbol: 'AAPL', trading: true });
+    (FakeChart.last as unknown as { market: object }).market = { currency: 'USD' };
+    (FakeChart.last as unknown as { getAccount: () => unknown }).getAccount = () => ({ balance: 500, equity: 500, unrealisedPnl: 0, freeMargin: 500 });
+    trading().openOrderTicket();
+    expect(host.querySelector('.tcw-ticket-summary-row[data-row="available"] .tcw-ticket-figure')?.textContent).toMatch(/^500\.00$/);
   });
 });
 

@@ -4,6 +4,7 @@ import { createIcon } from './icons.js';
 import { logoSrc } from './symbolCatalog.js';
 import type { SymbolInfo } from '@tradecanvas/commons';
 import { MAX_PRICE_DECIMALS, smallValueDecimals } from '@tradecanvas/commons';
+import { fixedText, numberText } from './numberText.js';
 
 /**
  * Watchlist sidebar: the shown list's symbols, a line each: the ticker (its
@@ -87,6 +88,10 @@ export class WidgetWatchlist {
   private headEl: HTMLDivElement | null;
   private rowMap = new Map<string, RowRef>();
   private entries = new Map<string, WatchlistEntry>();
+  /** The rows whose sparkline is drawn in the frame asked for. */
+  private readonly sparksDue = new Set<string>();
+  /** The frame asked for, or 0 while none is. */
+  private sparkFrame = 0;
   private lists: WatchlistList[] = [];
   private activeList = '';
   private active: string | null = null;
@@ -204,6 +209,9 @@ export class WidgetWatchlist {
   }
 
   destroy(): void {
+    if (this.sparkFrame) cancelAnimationFrame(this.sparkFrame);
+    this.sparkFrame = 0;
+    this.sparksDue.clear();
     this.closeMenu();
     this.el.remove();
     this.rowMap.clear();
@@ -302,8 +310,8 @@ export class WidgetWatchlist {
     if (this.options.sparkline) {
       sparkCanvas = document.createElement('canvas');
       sparkCanvas.className = 'tcw-watchlist-spark';
-      sparkCanvas.width = 64;
-      sparkCanvas.height = 22;
+      sparkCanvas.width = SPARK_WIDTH;
+      sparkCanvas.height = SPARK_HEIGHT;
       this.place(sparkCanvas, 'spark');
       row.appendChild(sparkCanvas);
     }
@@ -412,7 +420,7 @@ export class WidgetWatchlist {
       // No move is neither up nor down: no sign and the text's own colour, where +0.00% in green read as a gain.
       const sign = diff > 0 ? '+' : diff < 0 ? '-' : '';
       const tone = diff > 0 ? ' tcw-up' : diff < 0 ? ' tcw-down' : '';
-      const pctText = Math.abs(pct).toLocaleString(this.locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const pctText = fixedText(Math.abs(pct), this.locale, PERCENT_DECIMALS);
       if (ref.moveEl) {
         ref.moveEl.textContent = `${sign}${formatMove(Math.abs(diff), entry.lastPrice, this.locale, decimals)}`;
         ref.moveEl.className = `tcw-watchlist-move${tone}`;
@@ -424,9 +432,49 @@ export class WidgetWatchlist {
       ref.changeEl.textContent = '';
     }
 
-    if (ref.sparkCanvas && entry.sparkline && entry.sparkline.length >= 2) {
-      drawSparkline(ref.sparkCanvas, entry.sparkline, entry.refPrice ?? entry.sparkline[0]);
+    if (ref.sparkCanvas && entry.sparkline && entry.sparkline.length >= 2) this.drawSparkSoon(symbol);
+  }
+
+  /**
+   * A row's sparkline is drawn in the next frame, once, with what the row holds then. Drawn on the
+   * tick, it read its canvas's size right after the row's figures were written, and the browser laid
+   * the widget out again for every tick: near a millisecond each, with a hundred rows. So a sparkline
+   * is a frame behind its row's figures, which are written on the tick.
+   */
+  private drawSparkSoon(symbol: string): void {
+    this.sparksDue.add(symbol);
+    // No frames to ask for (a window that is not a browser's): drawn on the tick, as it was.
+    if (typeof requestAnimationFrame !== 'function') {
+      this.drawSparks();
+      return;
     }
+    if (this.sparkFrame) return;
+    this.sparkFrame = requestAnimationFrame(() => {
+      this.sparkFrame = 0;
+      this.drawSparks();
+    });
+  }
+
+  private drawSparks(): void {
+    const dpr = window.devicePixelRatio || 1;
+    // Every size is read before a canvas is drawn on: one given a new size would have the next read lay out again.
+    const due: { canvas: HTMLCanvasElement; samples: number[]; ref: number; width: number; height: number }[] = [];
+    for (const symbol of this.sparksDue) {
+      const canvas = this.rowMap.get(symbol)?.sparkCanvas;
+      const entry = this.entries.get(symbol);
+      // Taken away, or given no prices, since it was asked for.
+      if (!canvas || !entry?.sparkline || entry.sparkline.length < 2) continue;
+      due.push({
+        canvas,
+        samples: entry.sparkline,
+        ref: entry.refPrice ?? entry.sparkline[0],
+        // Whole device pixels: at a ratio of 1.5 a width that is not whole never equalled the canvas's own, and it was made again every time.
+        width: Math.round((canvas.clientWidth || SPARK_WIDTH) * dpr),
+        height: Math.round((canvas.clientHeight || SPARK_HEIGHT) * dpr),
+      });
+    }
+    this.sparksDue.clear();
+    for (const one of due) drawSparkline(one.canvas, one.samples, one.ref, one.width, one.height, dpr);
   }
 
   // --- The lists menu ---
@@ -555,38 +603,46 @@ function formatSymbol(symbol: string): string {
   return ticker;
 }
 
+/** Decimals of a row's change in percent. */
+const PERCENT_DECIMALS = 2;
+/** Decimals of a price from 1,000 up that has none of its own. */
+const LARGE_PRICE_DECIMALS = 2;
+/** Decimals of a price from 1 to 1,000 that has none of its own, and of a move beside a price of nothing. */
+const PRICE_DECIMALS = 4;
+
 /** A price at `decimals` (the symbol's own), or by its size without them: 2 from 1,000, 4 from 1, four figures under 1. */
 function formatPrice(v: number, locale: string | undefined, decimals?: number): string {
-  if (decimals !== undefined) return v.toLocaleString(locale, { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+  if (decimals !== undefined) return fixedText(v, locale, decimals);
   if (v === 0) return '0';
   const abs = Math.abs(v);
-  if (abs >= 1000) return v.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  if (abs >= 1) return v.toLocaleString(locale, { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  if (abs >= 1000) return fixedText(v, locale, LARGE_PRICE_DECIMALS);
+  if (abs >= 1) return fixedText(v, locale, PRICE_DECIMALS);
   // Four significant figures, in as many decimals as they take: a coin priced in billionths keeps them.
-  return v.toLocaleString(locale, { maximumFractionDigits: smallValueDecimals(v) });
+  return numberText(v, locale, smallValueDecimals(v));
 }
 
 /** A move in the price's own decimals: 956.12 beside 73,843.88, 0.0000003 beside 0.0000068. */
 function formatMove(move: number, price: number, locale: string | undefined, own?: number): string {
-  if (own !== undefined) return move.toLocaleString(locale, { minimumFractionDigits: own, maximumFractionDigits: own });
+  if (own !== undefined) return fixedText(move, locale, own);
   const abs = Math.abs(price);
-  if (abs >= 1000) return move.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  if (abs >= 1) return move.toLocaleString(locale, { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  if (abs >= 1000) return fixedText(move, locale, LARGE_PRICE_DECIMALS);
+  if (abs >= 1) return fixedText(move, locale, PRICE_DECIMALS);
   // A price under 1 shows four significant figures: the move goes as far down.
-  const decimals = abs > 0 ? smallValueDecimals(abs) : 4;
-  return move.toLocaleString(locale, { maximumFractionDigits: decimals });
+  const decimals = abs > 0 ? smallValueDecimals(abs) : PRICE_DECIMALS;
+  return numberText(move, locale, decimals);
 }
 
-function drawSparkline(canvas: HTMLCanvasElement, samples: number[], ref: number): void {
+/** A sparkline's canvas in CSS px, until it is laid out. */
+const SPARK_WIDTH = 64;
+const SPARK_HEIGHT = 22;
+
+/** `samples` as a line over a canvas `w` by `h` device px, in the colour of the last one against `ref`. */
+function drawSparkline(canvas: HTMLCanvasElement, samples: number[], ref: number, w: number, h: number, dpr: number): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
-  const dpr = window.devicePixelRatio || 1;
-  if (canvas.width !== canvas.clientWidth * dpr) {
-    canvas.width = (canvas.clientWidth || 64) * dpr;
-    canvas.height = (canvas.clientHeight || 22) * dpr;
-  }
-  const w = canvas.width;
-  const h = canvas.height;
+  // A canvas given its size again is cleared and made again: only when it changed.
+  if (canvas.width !== w) canvas.width = w;
+  if (canvas.height !== h) canvas.height = h;
 
   let lo = Infinity, hi = -Infinity;
   for (const v of samples) {

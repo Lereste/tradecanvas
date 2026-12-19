@@ -1,5 +1,45 @@
 # @tradecanvas/mcp
 
+## 3.16.0
+
+### Patch Changes
+
+- @tradecanvas/commons@3.16.0
+
+## 3.15.0
+
+### Patch Changes
+
+- 5574ea9: Compare lines follow the price scale: at their own prices on a regular or logarithmic scale, the chart's first, and rebased on a percentage or indexed-to-100 scale. A line added with `chart.addCompareSymbol` on a regular scale was rebased onto the chart's own price, and turning % off after a percent compare in ChartWidget left it so, which read on the price axis as a price the other symbol never had. `setCompareMode('percent')` keeps the rebased line on a price scale, until the scale changes. The MCP server's migration note for an extra line says so.
+- Updated dependencies [4336908]
+  - @tradecanvas/commons@3.15.0
+
+## 3.14.1
+
+### Patch Changes
+
+- eeb782c: The `custom_indicator` guide covers indicators written bar by bar with `@tradecanvas/script` (`defineScript`, `scriptIndicator`, `scriptWorkerIndicator`), and no longer offers a gradient, a candle's wick and border colours or a mark's word colours to `defineIndicator`, which gives no `palette`: they are shown on an `IndicatorBase` that returns one. It also names the descriptor's reads (`readsSymbol`, `symbolsOf`, `intervalsOf`, `readsChartColors`, `readsVisibleRange`), `ahead` and `host.alert`. A custom study being moved over (`custom_indicators_getter`) maps to a `defineScript` script, or an indicator plugin. The server's instructions mention `@tradecanvas/script`, and `list_finance_charts` names the counter-clockwise chart.
+  - @tradecanvas/commons@3.14.1
+
+## 3.14.0
+
+### Patch Changes
+
+- Updated dependencies [e0e98d6]
+- Updated dependencies [7d9dcfd]
+- Updated dependencies [fbbdefe]
+- Updated dependencies [701fcc1]
+- Updated dependencies [a112318]
+- Updated dependencies [c56117f]
+- Updated dependencies [8d7292e]
+- Updated dependencies [a8bad54]
+- Updated dependencies [5cf688c]
+- Updated dependencies [3d30b36]
+- Updated dependencies [9915de9]
+- Updated dependencies [8222fc2]
+- Updated dependencies [89227f1]
+  - @tradecanvas/commons@3.14.0
+
 ## 3.13.0
 
 ### Patch Changes

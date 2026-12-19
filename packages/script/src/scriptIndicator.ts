@@ -21,10 +21,13 @@ import type { LevelDeclaration, ScriptDeclarations } from './outputs.js';
 import { limitsOf, type ScriptLimits } from './limits.js';
 import { ScriptRun, type ScriptRunOptions } from './ScriptRun.js';
 import { alertsToTell, marketKey, type ScriptAlert } from './alerts.js';
-import { aheadOf, backgroundKey, barColorKey, candleFields, candleKey, colorKey, conditionKey, fillColorKey, fillKey, firstChanged, plotKey, pointAt, reachBack, shapeKey } from './points.js';
+import { aheadOf, arrowKey, arrowMarkKeys, backgroundKey, barColorKey, candleFields, candleInkFields, candleKey, colorKey, conditionKey, fillColorKey, fillGradientKeys, fillKey, firstChanged, plotKey, pointAt, reachBack, shapeKey, textColorKey } from './points.js';
 
 /** The colours of plots that name none, in order. */
 const FALLBACK_COLORS = ['#2962ff', '#ff6d00', '#00bfa5', '#d500f9', '#ffd600', '#ef5350', '#26a69a', '#8d6e63'];
+
+/** The colours of arrows that name none: up, and down. */
+const ARROW_COLORS = { up: '#26a69a', down: '#ef5350' };
 
 /** How faint a fill that names no colour is: its first plot's colour at this strength. */
 const FILL_STRENGTH = 0.15;
@@ -125,17 +128,38 @@ function drawingOf(declared: ScriptDeclarations): Pick<IndicatorDescriptor, 'plo
     shape: shape.shape,
     position: markPosition(shape.position, declared.overlay),
     paletteBy: colorKey(shapeKey(i)),
+    // Only a mark with words has a colour for them.
+    ...(shape.text !== undefined ? { textPaletteBy: textColorKey(shapeKey(i)) } : {}),
     ...(shape.char !== undefined ? { char: shape.char } : {}),
     ...(shape.text !== undefined ? { text: shape.text } : {}),
     ...(shape.textColor !== undefined ? { textColor: shape.textColor } : {}),
     ...(shape.size !== undefined ? { size: shape.size } : {}),
   }));
+  // Two sets of marks an `arrows()`, on one scale: both read their lengths from its values.
+  const arrows: IndicatorPlot[] = declared.arrows.flatMap((arrow, i) => {
+    const keys = arrowMarkKeys(i);
+    const shared = {
+      kind: 'markers',
+      paletteBy: colorKey(arrowKey(i)),
+      length: {
+        by: arrowKey(i),
+        ...(arrow.minLength !== undefined ? { min: arrow.minLength } : {}),
+        ...(arrow.maxLength !== undefined ? { max: arrow.maxLength } : {}),
+      },
+    } as const;
+    return [
+      { key: keys.up, title: `${arrow.title} up`, color: colorIndex(arrow.upColor ?? ARROW_COLORS.up), shape: 'arrowUp', position: markPosition('belowBar', declared.overlay), ...shared },
+      { key: keys.down, title: `${arrow.title} down`, color: colorIndex(arrow.downColor ?? ARROW_COLORS.down), shape: 'arrowDown', position: markPosition('aboveBar', declared.overlay), ...shared },
+    ];
+  });
   const candles: IndicatorPlot[] = declared.candles.map((candle, i) => ({
     key: candleKey(i),
     title: candle.title,
     color: colorIndex(candle.color),
     kind: 'candles',
-    candle: candleFields(i),
+    // An OHLC bar has no wick or border apart from itself.
+    candle: candle.shape === 'bar' ? candleFields(i) : { ...candleFields(i), ...candleInkFields(i) },
+    ...(candle.shape !== undefined ? { candleShape: candle.shape } : {}),
     paletteBy: colorKey(candleKey(i)),
   }));
   // Drawn behind everything in a pass of their own, so last in the list: the lines keep their places for widths. A bar without a colour has no background.
@@ -154,6 +178,8 @@ function drawingOf(declared: ScriptDeclarations): Pick<IndicatorDescriptor, 'plo
       between: [plotKey(fill.between[0]), plotKey(fill.between[1])],
       color: colorIndex(fill.color ?? fadeBy(first, FILL_STRENGTH)),
       paletteBy: fillColorKey(i),
+      // Shaded so on the bars that ask (`.gradient()`), which may be none.
+      gradient: fillGradientKeys(i),
       // Its colours carry their own strength.
       opacity: 1,
       ...(fill.last !== undefined ? { where: fillKey(i) } : {}),
@@ -168,7 +194,7 @@ function drawingOf(declared: ScriptDeclarations): Pick<IndicatorDescriptor, 'plo
     kind: 'barColor',
     paletteBy: colorKey(barColorKey(i)),
   }));
-  return { plots: [...lines, ...candles, ...marks, ...backgrounds, ...barColors], fills, colors };
+  return { plots: [...lines, ...candles, ...marks, ...arrows, ...backgrounds, ...barColors], fills, colors };
 }
 
 /** The indicator a script is to the chart: its id, inputs, plots, fills and levels, known from its setup. */

@@ -1,5 +1,7 @@
 export { defineScript } from './defineScript.js';
 export type {
+  ArrowHandle,
+  ArrowOptions,
   BarColorHandle,
   BarColorOptions,
   AlertConditionHandle,
@@ -38,10 +40,13 @@ export type { LowerOptions } from './securityLower.js';
 export type {
   AlertConditionDeclaration,
   AlertConditionOutput,
+  ArrowDeclaration,
+  ArrowOutput,
   BackgroundDeclaration,
   BackgroundOutput,
   BarColors,
   FillDeclaration,
+  FillGradientOutput,
   FillOutput,
   LevelDeclaration,
   PlotDeclaration,

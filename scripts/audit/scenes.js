@@ -289,16 +289,67 @@ const SCENES = {
   },
 
   /**
-   * A symbol compared in percent on the price pane, and one in a pane of its own.
-   * The made-up feed prices every symbol near the chart's own, so the pane's
-   * values are BTC-like: the layout is what is looked at, not the prices.
+   * A symbol compared in percent on the price pane, the scale held in percent
+   * for it, and one in a pane of its own. The made-up feed prices every symbol
+   * near the chart's own, so the values are BTC-like: the layout is what is
+   * looked at, not the prices.
    */
   async compare() {
+    const s = await widget();
+    await s.widget.addCompareSymbol('ETHUSDT');
+    s.chart.addIndicator('compareSymbolPane', { symbol: 'SOLUSDT' });
+    return s;
+  },
+
+  /**
+   * A symbol far below the chart's price, given to the chart on its regular
+   * scale: its line is at its own prices, on the left scale fit to it, not
+   * its change put onto the chart's price (which read as a price it never
+   * had), nor a flat line at the foot of the chart's axis.
+   */
+  async compareOnPrices() {
     const s = await widget();
     const bars = s.chart.getData();
     const other = bars.map((b) => ({ ...b, open: b.open / 20, high: b.high / 20, low: b.low / 20, close: (b.close / 20) * (1 + Math.sin(b.time / 3e6) * 0.01) }));
     s.chart.addCompareSymbol('ETH', 'ETHUSDT', other, '#f59e0b');
-    s.chart.addIndicator('compareSymbolPane', { symbol: 'SOLUSDT' });
+    return s;
+  },
+
+  /**
+   * Beside the far symbol, the chart's own market on another exchange, a
+   * hair over its prices: that line shares the price scale with the bars,
+   * the far one keeps the left scale, each tagged on its own side.
+   */
+  async compareSameMarket() {
+    const s = await widget();
+    const bars = s.chart.getData();
+    const other = bars.map((b) => ({ ...b, open: b.open / 20, high: b.high / 20, low: b.low / 20, close: (b.close / 20) * (1 + Math.sin(b.time / 3e6) * 0.01) }));
+    const venue = bars.map((b) => ({ ...b, close: b.close * (1.0015 + Math.sin(b.time / 5e6) * 0.0005) }));
+    s.chart.addCompareSymbol('ETH', 'ETHUSDT', other, '#f59e0b');
+    s.chart.addCompareSymbol('BTC2', 'BTCUSDT.P', venue, '#38bdf8');
+    return s;
+  },
+
+  /**
+   * The left scale reading lines of its own, stretched by a drag on it: a
+   * compare line at its prices and a compare added on a scale of its own (an
+   * indicator), each tagged there with the indicators' value tags off, and
+   * the scale's labels giving way to the tags.
+   */
+  async compareLeftStretched() {
+    const s = await widget();
+    const bars = s.chart.getData();
+    const other = bars.map((b) => ({ ...b, open: b.open / 20, high: b.high / 20, low: b.low / 20, close: (b.close / 20) * (1 + Math.sin(b.time / 3e6) * 0.01) }));
+    const third = bars.map((b) => ({ ...b, open: b.open / 25, high: b.high / 25, low: b.low / 25, close: (b.close / 25) * (1 + Math.cos(b.time / 4e6) * 0.015) }));
+    s.chart.addCompareSymbol('ETH', 'ETHUSDT', other, '#f59e0b');
+    s.chart.setSymbolSeries('SOLUSDT', third);
+    s.chart.addIndicator('compareSymbol', { symbol: 'SOLUSDT' }, 'bottom', { scale: 'left' });
+    // A drag down the left scale, as a pointer gives it.
+    const drag = s.chart.interactionManager.axisDragHandler;
+    const x = s.chart.viewport.getState().chartRect.x - 10;
+    drag.begin('price', { x, y: 120 });
+    drag.move({ x, y: 200 });
+    drag.end();
     return s;
   },
 
@@ -981,7 +1032,7 @@ const SCENES = {
       symbol: 'VNM',
       trading: true,
       orderRules: {
-        orderKinds: [{ code: 'LO', type: 'limit' }, { code: 'ATO', type: 'market' }, { code: 'ATC', type: 'market' }, { code: 'MP', type: 'market' }],
+        orderKinds: [{ code: 'LO', type: 'limit' }, { code: 'ATO', type: 'market' }, { code: 'ATC', type: 'market' }, { code: 'MTL', type: 'market' }],
         timesInForce: ['day'],
         lot: 100,
       },
@@ -997,7 +1048,7 @@ const SCENES = {
     const checks = () => {
       const names = (field) => [...host.querySelectorAll(`.tcw-order-ticket [data-ticket-field="${field}"] [role=radio]`)].map((radio) => radio.textContent);
       const problems = [];
-      if (names('type').join() !== 'LO,ATO,ATC,MP') problems.push(`the ticket offers ${names('type').join()}, not the broker's kinds`);
+      if (names('type').join() !== 'LO,ATO,ATC,MTL') problems.push(`the ticket offers ${names('type').join()}, not the broker's kinds`);
       if (names('timeInForce').length !== 1) problems.push(`the ticket offers ${names('timeInForce').length} times in force where the broker takes one`);
       if (host.querySelector('.tcw-order-ticket [data-ticket-field="quantity"]')?.value !== '100') problems.push('the quantity does not start at the broker\'s lot');
       return problems;

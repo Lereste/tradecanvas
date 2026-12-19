@@ -153,7 +153,7 @@ class DefinedIndicator<D extends Record<string, DefinedIndicatorInput>> extends 
       name: definition.name,
       placement: definition.placement ?? 'panel',
       defaultConfig: Object.fromEntries(names.map((name) => [name, inputs[name].default])),
-      plots: definition.plots ? definition.plots.map((plot) => ({ ...plot, ...(plot.candle ? { candle: { ...plot.candle } } : {}) })) : this.plotsFound(),
+      plots: definition.plots ? definition.plots.map((plot) => ({ ...plot, ...(plot.candle ? { candle: { ...plot.candle } } : {}), ...(plot.length ? { length: { ...plot.length } } : {}) })) : this.plotsFound(),
       ...(definition.shortName !== undefined ? { shortName: definition.shortName } : {}),
       ...(definition.category !== undefined ? { category: definition.category } : {}),
       ...(definition.fills ? { fills: definition.fills.map((fill) => ({ ...fill })) } : {}),
@@ -252,6 +252,27 @@ function checkCandles(definition: Pick<IndicatorDefinition, 'id' | 'plots'>): vo
     if (!fields || !named(fields.open) || !named(fields.high) || !named(fields.low)) {
       throw new Error(`defineIndicator('${definition.id}'): the candles plot '${plot.key}' needs candle: { open, high, low }, the fields it reads them from`);
     }
+    for (const part of ['wickColor', 'borderColor'] as const) {
+      if (fields[part] !== undefined && !named(fields[part])) {
+        throw new Error(`defineIndicator('${definition.id}'): the candles plot '${plot.key}' has a candle.${part} that is no field's name`);
+      }
+    }
+  }
+}
+
+/** A markers plot's `length` names the field its bars' measures are in, and its least and most are lengths. */
+function checkLengths(definition: Pick<IndicatorDefinition, 'id' | 'plots'>): void {
+  const isLength = (value: unknown) => value === undefined || (typeof value === 'number' && Number.isFinite(value) && value > 0);
+  for (const plot of definition.plots ?? []) {
+    const length: unknown = plot.length;
+    if (length === undefined) continue;
+    const { by, min, max } = (typeof length === 'object' && length !== null ? length : {}) as { by?: unknown; min?: unknown; max?: unknown };
+    if (typeof by !== 'string' || by === '') {
+      throw new Error(`defineIndicator('${definition.id}'): the plot '${plot.key}' has a length that names no field: length: { by } is the field its bars' measures are in`);
+    }
+    if (!isLength(min) || !isLength(max) || (typeof min === 'number' && typeof max === 'number' && max < min)) {
+      throw new Error(`defineIndicator('${definition.id}'): the plot '${plot.key}' has a length whose min and max are not pixels above 0, the max no less than the min`);
+    }
   }
 }
 
@@ -276,5 +297,6 @@ export function defineIndicator<D extends Record<string, DefinedIndicatorInput> 
   if (typeof definition.calculate !== 'function') throw new Error(`defineIndicator('${definition.id}'): an indicator needs a calculate function`);
   checkConditions(definition);
   checkCandles(definition);
+  checkLengths(definition);
   return new DefinedIndicator(definition);
 }

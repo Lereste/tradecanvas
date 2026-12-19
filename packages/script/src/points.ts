@@ -1,5 +1,5 @@
 import type { IndicatorValue } from '@tradecanvas/commons';
-import type { BarColors, ScriptDeclarations, ScriptOutput, ShiftDeclaration } from './outputs.js';
+import type { BarColors, FillGradientOutput, ScriptDeclarations, ScriptOutput, ShiftDeclaration } from './outputs.js';
 
 // How a script's output reads as the chart's values: one point a bar, under keys.
 
@@ -8,14 +8,23 @@ const MARKED = 1;
 
 export const plotKey = (i: number) => `p${i}`;
 export const shapeKey = (i: number) => `s${i}`;
+/** An arrow's value; the marks of the bars it is up on and down on are under this key and `u`, `d`. */
+export const arrowKey = (i: number) => `w${i}`;
+export const arrowMarkKeys = (i: number) => ({ up: `w${i}u`, down: `w${i}d` });
 /** A candle's close; its open, high and low are under this key and `o`, `h`, `l`. */
 export const candleKey = (i: number) => `k${i}`;
 export const candleFields = (i: number) => ({ open: `k${i}o`, high: `k${i}h`, low: `k${i}l` });
+/** The fields a candle's wick's and border's colours are under, a bar each: places in the output's palette. */
+export const candleInkFields = (i: number) => ({ wickColor: `k${i}w`, borderColor: `k${i}b` });
 export const backgroundKey = (i: number) => `bg${i}`;
 export const barColorKey = (i: number) => `bc${i}`;
 /** The field that holds a bar's colour, by its place in the output's palette. */
 export const colorKey = (key: string) => `${key}c`;
+/** The field that holds the colour of a marked bar's words, by its place in the output's palette. */
+export const textColorKey = (key: string) => `${key}t`;
 export const fillColorKey = (i: number) => `f${i}c`;
+/** The fields a fill's gradient is under, a bar each: its two values, and the place in the output's palette of the colour at each. */
+export const fillGradientKeys = (i: number) => ({ top: `f${i}gt`, bottom: `f${i}gb`, topColor: `f${i}gtc`, bottomColor: `f${i}gbc` });
 /** The field that marks the bars a fill kept to its last bars is shaded on. */
 export const fillKey = (i: number) => `f${i}`;
 export const conditionKey = (i: number) => `a${i}`;
@@ -24,6 +33,17 @@ export const conditionKey = (i: number) => `a${i}`;
 function withColor(point: IndicatorValue, key: string, colors: BarColors, i: number): void {
   const color = colors[i];
   if (color > 0) point[key] = color - 1;
+}
+
+/** Set a fill's gradient on `point` as bar `i` asked for it, when it did. */
+function withGradient(point: IndicatorValue, fill: number, gradient: FillGradientOutput | undefined, i: number): void {
+  // A bar that asked has both values and both colours.
+  if (!gradient || !Number.isFinite(gradient.top[i])) return;
+  const keys = fillGradientKeys(fill);
+  point[keys.top] = gradient.top[i];
+  point[keys.bottom] = gradient.bottom[i];
+  point[keys.topColor] = gradient.topColors[i] - 1;
+  point[keys.bottomColor] = gradient.bottomColors[i] - 1;
 }
 
 /** The bar whose value is drawn at bar `i`, or -1: none there. */
@@ -50,6 +70,17 @@ export function pointAt(output: ScriptOutput, i: number): IndicatorValue | null 
     if (from < 0 || shape.on[from] !== 1) return;
     point[shapeKey(k)] = MARKED;
     withColor(point, colorKey(shapeKey(k)), shape.colors, from);
+    withColor(point, textColorKey(shapeKey(k)), shape.textColors, from);
+  });
+  output.arrows.forEach((arrow, k) => {
+    const from = sourceAt(arrow, i, length);
+    const value = from < 0 ? Number.NaN : arrow.values[from];
+    // At 0 there is no way to point.
+    if (!Number.isFinite(value) || value === 0) return;
+    const marks = arrowMarkKeys(k);
+    point[arrowKey(k)] = value;
+    point[value > 0 ? marks.up : marks.down] = MARKED;
+    withColor(point, colorKey(arrowKey(k)), arrow.colors, from);
   });
   output.candles.forEach((candle, k) => {
     const from = sourceAt(candle, i, length);
@@ -61,6 +92,9 @@ export function pointAt(output: ScriptOutput, i: number): IndicatorValue | null 
     point[fields.low] = candle.low[from];
     point[candleKey(k)] = candle.close[from];
     withColor(point, colorKey(candleKey(k)), candle.colors, from);
+    const inks = candleInkFields(k);
+    if (candle.wickColors) withColor(point, inks.wickColor, candle.wickColors, from);
+    if (candle.borderColors) withColor(point, inks.borderColor, candle.borderColors, from);
   });
   output.backgrounds.forEach((background, k) => {
     const from = sourceAt(background, i, length);
@@ -73,6 +107,7 @@ export function pointAt(output: ScriptOutput, i: number): IndicatorValue | null 
     const from = sourceAt(output.plots[fill.between[0]], i, length);
     if (from < 0) return;
     withColor(point, fillColorKey(k), fill.colors, from);
+    withGradient(point, k, fill.gradient, from);
     if (fill.last !== undefined && from >= length - fill.last) point[fillKey(k)] = MARKED;
   });
   if (i < length) withBar(point, output, i);
@@ -94,10 +129,10 @@ function withBar(point: IndicatorValue, output: ScriptOutput, i: number): void {
   });
 }
 
-type Shifted = Pick<ScriptDeclarations, 'plots' | 'shapes' | 'candles' | 'backgrounds' | 'barColorShifts' | 'fills'>;
+type Shifted = Pick<ScriptDeclarations, 'plots' | 'shapes' | 'arrows' | 'candles' | 'backgrounds' | 'barColorShifts' | 'fills'>;
 
 /** What may be drawn past the last bar: a painted bar is not, there is no candle there. */
-const drawnOn = (declared: Shifted): readonly ShiftDeclaration[] => [...declared.plots, ...declared.shapes, ...declared.candles, ...declared.backgrounds];
+const drawnOn = (declared: Shifted): readonly ShiftDeclaration[] => [...declared.plots, ...declared.shapes, ...declared.arrows, ...declared.candles, ...declared.backgrounds];
 
 /** The last bars each fill kept to them is shaded on: counted where its first plot is drawn. */
 const fillShifts = (declared: Shifted): ShiftDeclaration[] =>

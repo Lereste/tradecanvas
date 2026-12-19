@@ -1,4 +1,4 @@
-import type { IndicatorChartColors, IndicatorInputSpec, IndicatorMarkerShape, IndicatorSymbol, IndicatorVisibleRange } from '@tradecanvas/commons';
+import type { IndicatorCandleShape, IndicatorChartColors, IndicatorInputSpec, IndicatorMarkerShape, IndicatorSymbol, IndicatorVisibleRange } from '@tradecanvas/commons';
 import type { ScriptArray, ScriptSeries, Var } from './state.js';
 import type { DrawingLimits, ScriptDrawings } from './drawings.js';
 import type { SecurityOptions, SecuritySetup } from './security.js';
@@ -108,14 +108,26 @@ export interface PlotHandle {
 export interface CandleOptions extends ShiftOptions {
   /** Its colour, wick and body alike (`'#rrggbb'`, `'#rrggbbaa'`); unset: the theme's next series colour. */
   color?: string;
+  /**
+   * `'bar'` draws an OHLC bar on each bar in place of a candle: a line from
+   * the low to the high, a tick to its left at the open and one to its
+   * right at the close. Unset: `'candle'`.
+   */
+  shape?: IndicatorCandleShape;
+  /** The colour of each candle's wick, over and under its body; unset: the candle's own colour. An OHLC bar has its one colour. */
+  wickColor?: string;
+  /** The colour of the border round each candle's body, a pixel wide; unset: none, the body is all in the candle's colour. */
+  borderColor?: string;
 }
 
 export interface CandleHandle {
   /**
-   * This bar's candle, and a colour for this bar only. A bar where any of
-   * the four is not a number has no candle.
+   * This bar's candle, and colours for this bar only: its body's, its
+   * wick's and its border's, each over the candles' own. A body in a clear
+   * colour (`'#00000000'`) with a border is a hollow candle. A bar where
+   * any of the four is not a number has no candle.
    */
-  set(open: number, high: number, low: number, close: number, color?: string): void;
+  set(open: number, high: number, low: number, close: number, color?: string, wickColor?: string, borderColor?: string): void;
 }
 
 /**
@@ -151,8 +163,34 @@ export interface ShapeOptions extends ShiftOptions {
 }
 
 export interface ShapeHandle {
-  /** Whether this bar is marked, and a colour for this bar only; returns whether. */
-  set(on: boolean, color?: string): boolean;
+  /**
+   * Whether this bar is marked, a colour for this bar's mark only, and one
+   * for its words only (over the shape's `textColor`, and for a shape with
+   * a `text`: one without has no words); returns whether. Words with a
+   * colour of their own are written by a mark that is not seen too: a
+   * `'transparent'` mark leaves its words alone on the bar.
+   */
+  set(on: boolean, color?: string, textColor?: string): boolean;
+}
+
+export interface ArrowOptions extends ShiftOptions {
+  /** The colour of the arrows up (`'#rrggbb'`, `'#rrggbbaa'`); unset: green. */
+  upColor?: string;
+  /** The colour of the arrows down; unset: red. */
+  downColor?: string;
+  /** The shortest an arrow is drawn, in px from its tip to its tail (drawn from 2 to 200); unset: 5, or `maxLength` when that is less. */
+  minLength?: number;
+  /** How long the arrow of the largest value in view is, in px (to 200), no less than `minLength`; unset: 60. */
+  maxLength?: number;
+}
+
+export interface ArrowHandle {
+  /**
+   * This bar's value, and a colour for this bar's arrow only; returns the
+   * value. Over 0 it is an arrow up under the bar, under 0 an arrow down
+   * over it; at 0, or where it is not a number, the bar has none.
+   */
+  set(value: number, color?: string): number;
 }
 
 export interface FillOptions {
@@ -178,6 +216,16 @@ export interface FillOptions {
 export interface FillHandle {
   /** This bar's colour (from the bar before to this one); unset: the fill's own. */
   set(color?: string): void;
+  /**
+   * This bar's stretch shaded from one colour to another, up and down:
+   * `topColor` at the value `top`, `bottomColor` at the value `bottom`, and
+   * each beyond its value, whichever of the two is the higher. The values
+   * need not be the plots': a band may take the part of a wider gradient it
+   * stands in. Over the bar's colour; a bar where either value is not a
+   * number is shaded plain. Each bar's own gradient is a fill of its own on
+   * the canvas: bars shaded alike, one after another, are one.
+   */
+  gradient(top: number, bottom: number, topColor: string, bottomColor: string): void;
 }
 
 export interface BackgroundOptions extends ShiftOptions {
@@ -265,6 +313,16 @@ export interface ScriptSetup<V> {
   plot(title: string, options?: PlotOptions): PlotHandle;
   /** A mark over or under the bars it is set on, or at the top or the bottom of the pane. */
   shape(title: string, options?: ShapeOptions): ShapeHandle;
+  /**
+   * An arrow a bar as long as a value of the script's: up under the bar
+   * where the value is over 0, down over it where it is under (a move, a
+   * change in volume, a signal's strength). The longest among the bars in
+   * view is `maxLength` long and the others in proportion, none under
+   * `minLength`, so the lengths change as the view moves. In a pane of its
+   * own the arrows up are at its bottom and those down at its top. The
+   * chart lists them as two sets of marks, "<title> up" and "<title> down".
+   */
+  arrows(title: string, options?: ArrowOptions): ArrowHandle;
   /**
    * A candle a bar of four values of the script's own (Heikin-Ashi of the
    * prices in a pane, a spread's candles), its pane fitted to their highs and

@@ -182,6 +182,13 @@ export interface RenderContext {
   sessionBreaks: SessionBreaks | null;
   sessionShading: import('../ui/SessionShading.js').SessionShading | null;
   compareRenderer: CompareRenderer | null;
+  /**
+   * The scale the compare lines on a scale of their own
+   * (`CompareRenderer.setOwnScale`) are read on: the left scale's
+   * (`leftViewport`), which then also carries their latest closes as tags.
+   * Unset, every line is on the price scale.
+   */
+  compareViewport?: ViewportState | null;
   /** The visible high and low, the bid and the ask. */
   priceLines?: import('../ui/PriceLines.js').PriceLines | null;
   alertManager: AlertManager | null;
@@ -262,7 +269,7 @@ export class FrameRenderer {
       ...(native ? [] : series),
       // Bars painted by indicators, right over the bars and under every line.
       ...(ctx.indicatorEngine?.overlayDraws(viewport, ctx.leftViewport ?? undefined, 'bars') ?? []),
-      ...(ctx.compareRenderer ? [(s: CanvasRenderingContext2D) => ctx.compareRenderer!.render(s, data, viewport, theme)] : []),
+      ...(ctx.compareRenderer ? [this.compareStep(ctx.compareRenderer, data, viewport, theme, ctx.compareViewport ?? null)] : []),
       ...(ctx.indicatorEngine?.overlayDraws(viewport, ctx.leftViewport ?? undefined) ?? []),
     ];
     const panes = this.paneSteps(ctx);
@@ -329,11 +336,14 @@ export class FrameRenderer {
     // price, high/low, orders), and the scale's labels give way to them all.
     const fixedTags = axisTags.fixed;
     const valueTags = ctx.indicatorValueLabels !== false ? this.overlayValueTags(ctx, fixedTags) : [];
-    ctx.priceAxis?.render(c, viewport, theme, 'right', [...fixedTags.map((t) => t.y), ...valueTags.map((t) => t.y)]);
+    // Each by its whole height: the last price's tag spans the countdown's strip under it as well.
+    ctx.priceAxis?.render(c, viewport, theme, 'right', [...fixedTags, ...valueTags.map((t) => ({ y: t.y, half: AXIS_LABEL_HEIGHT / 2 }))]);
     drawAxisValueLabels(c, valueTags, viewport.chartRect.x + viewport.chartRect.width, viewport.priceAxisWidth ?? PRICE_AXIS_WIDTH, theme);
     if (ctx.leftViewport) {
-      ctx.leftPriceAxis?.render(c, ctx.leftViewport, theme, 'left');
-      if (ctx.indicatorValueLabels !== false) this.renderLeftValueLabels(c, ctx, ctx.leftViewport);
+      // Its tags placed first, as the price scale's are: its labels give way to them.
+      const leftTags = this.leftValueTags(ctx, ctx.leftViewport, data);
+      ctx.leftPriceAxis?.render(c, ctx.leftViewport, theme, 'left', leftTags.map((t) => ({ y: t.y, half: AXIS_LABEL_HEIGHT / 2 })));
+      drawAxisValueLabels(c, leftTags, ctx.leftViewport.chartRect.x - (ctx.leftAxisWidth ?? PRICE_AXIS_WIDTH), ctx.leftAxisWidth ?? PRICE_AXIS_WIDTH, theme);
     }
     // Trading axis badges paint ON TOP of the regular price axis labels
     // so position entry prices and order trigger prices are always visible.
@@ -614,20 +624,41 @@ export class FrameRenderer {
     return layoutAxisValueLabels(labels, { top: chartRect.y, bottom: chartRect.y + chartRect.height }, fixed);
   }
 
-  /** Left-scale overlays' latest values as tags on the left axis. */
-  private renderLeftValueLabels(c: CanvasRenderingContext2D, ctx: RenderContext, left: ViewportState): void {
-    const values = ctx.indicatorEngine?.getLatestOverlayValues('left');
-    if (!values?.length) return;
+  /**
+   * The compare lines' step of the plot: on the price scale, those on a
+   * scale of their own on the left scale when they have it (`compareViewport`).
+   */
+  private compareStep(lines: CompareRenderer, data: DataSeries, viewport: ViewportState, theme: Theme, own: ViewportState | null): DrawStep {
+    return own
+      ? (s) => lines.render(s, data, viewport, theme, own)
+      : (s) => lines.render(s, data, viewport, theme);
+  }
+
+  /**
+   * Tags on the left axis, placed so none covers another: left-scale
+   * overlays' latest values (where value tags are on; another symbol's line
+   * always), and the latest close of each compare line on that scale, which
+   * the scale is there to read.
+   */
+  private leftValueTags(ctx: RenderContext, left: ViewportState, data: DataSeries): AxisValueLabel[] {
+    // Another symbol's line on it is tagged as a compare line is, with the overlays' tags off too.
+    const overlays = ctx.indicatorEngine?.getLatestOverlayValues('left', ctx.indicatorValueLabels === false) ?? [];
+    const lines = ctx.compareRenderer;
+    const compares = lines && ctx.compareViewport && data.length > 0
+      ? lines.valuesAt(data, ctx.viewport, data.length - 1)
+        .filter((v) => v.visible && v.close !== null && lines.onOwnScale(v.id))
+        .map((v) => ({ value: v.close!, color: v.color }))
+      : [];
+    const values = [...overlays, ...compares];
+    if (values.length === 0) return [];
     const { chartRect } = left;
-    const width = ctx.leftAxisWidth ?? PRICE_AXIS_WIDTH;
     // Its own precision: volume-like values don't take the price's decimals.
     const precision = autoPricePrecision(left.priceRange.min, left.priceRange.max);
     const locale = ctx.numberLocale ?? 'en-US';
     const labels: AxisValueLabel[] = values.map((v) => ({
       y: priceToY(v.value, left), text: formatPrice(v.value, precision, locale), color: v.color,
     }));
-    renderAxisValueLabels(c, labels, chartRect.x - width, width,
-      { top: chartRect.y, bottom: chartRect.y + chartRect.height }, ctx.theme);
+    return layoutAxisValueLabels(labels, { top: chartRect.y, bottom: chartRect.y + chartRect.height });
   }
 
   /** An indicator's reference levels (RSI 30 / 70): faint dashed lines across its pane, under the plots. */
