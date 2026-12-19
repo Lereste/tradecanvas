@@ -424,6 +424,11 @@ export class ChartWidget {
   private historyPill!: WidgetHistoryPill;
   /** Bumped per stream connect; a connect that is no longer the latest leaves the UI to the newer one. */
   private connectSeq = 0;
+  /**
+   * A connect's history is on its way (`connectStream`): it ends the loading state itself. Bars
+   * that come meanwhile are the last symbol's, a late one of its stream: they end nothing.
+   */
+  private connectingSeq: number | null = null;
   /** Bumped per local resample and widget.setData; a deferred local switch that is no longer the latest is skipped. */
   private localSeq = 0;
   /** Duration of the last local resample + setData, for SLOW_LOCAL_SWITCH_MS. */
@@ -643,7 +648,7 @@ export class ChartWidget {
     this.root.dir = dir;
     this.portal.dir = dir;
     container.appendChild(this.root);
-    this.tooltip = new WidgetTooltip(this.root);
+    this.tooltip = new WidgetTooltip(this.root, this.portal);
     this.portal.className = 'tcw-root tcw-portal';
     this.look = signal({ dark: isDark, theme: resolvedTheme });
     let built = false;
@@ -1060,6 +1065,8 @@ export class ChartWidget {
     // The indicator list mirrors the chart's indicators, whoever adds or removes them.
     this.chart.on('indicatorAdd', () => this.syncIndicatorsFromChart());
     this.chart.on('indicatorRemove', () => this.syncIndicatorsFromChart());
+    // A spread or a ratio is named by the chart's symbol too ("BTCUSDT / ETHUSDT").
+    this.chart.on('symbolChange', () => this.syncIndicatorsFromChart());
     // Another plugin in the place of one: its name may be another, and its settings' inputs were the old one's.
     this.chart.on('indicatorChange', ({ payload }) => {
       if (payload.change !== 'plugin') return;
@@ -3178,7 +3185,7 @@ export class ChartWidget {
 
   private handleDataUpdate(p: DataUpdatePayload): void {
     if (p.kind === 'bars') {
-      if (p.length > 0 && this.loading.isActive()) {
+      if (p.length > 0 && this.loading.isActive() && this.connectingSeq === null) {
         this.loading.end();
         // A retry after a failed load just delivered history.
         if (this.state.connectionState === 'error') this.setConnectionState('connected', this.t('status.live'));
@@ -3955,7 +3962,7 @@ export class ChartWidget {
   private syncIndicatorsFromChart(): void {
     const next = new Map<string, ActiveIndicatorInfo>();
     for (const a of this.chart.getActiveIndicators()) {
-      next.set(a.instanceId, { id: a.id, label: widgetIndicatorLabel(a, this.t) });
+      next.set(a.instanceId, { id: a.id, label: widgetIndicatorLabel(a, this.t, this.chart.getSymbol()) });
     }
     this.state = { ...this.state, activeIndicators: next };
     this.updateUI();
@@ -4085,6 +4092,7 @@ export class ChartWidget {
     // Keep the previous chart up while the next one loads; it only gets the
     // veil if the request is slow (see WidgetLoadingOverlay).
     this.loading.begin(this.chart.getData().length > 0);
+    this.connectingSeq = seq;
 
     try {
       this.chart.disconnectStream();
@@ -4130,6 +4138,8 @@ export class ChartWidget {
         connectionState: 'error',
         connectionMessage: err instanceof Error ? err.message : this.t('status.connectionFailed'),
       };
+    } finally {
+      if (this.connectingSeq === seq) this.connectingSeq = null;
     }
 
     this.updateUI();
@@ -4442,6 +4452,9 @@ export class ChartWidget {
       get root() { return w.root; },
       get settingsState() { return w.chartSettings.settingsState; },
       get t() { return w.t; },
+      compareOf: (...args) => w.comparing.compareOf(...args),
+      changeCompareWay: (...args) => w.comparing.changeCompareWay(...args),
+      setCompareColor: (...args) => w.comparing.setCompareColor(...args),
     };
   }
 

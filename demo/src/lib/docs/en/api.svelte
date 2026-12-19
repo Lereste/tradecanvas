@@ -307,7 +307,8 @@ chart.setPaneScale(spreadId, { percent: true })     // a pane in percent of its 
   other symbol's close at or before the bar and <code>change</code> its change in percent, as
   its line reads. Past the other symbol's last bar (bars you fetched once, the chart streaming
   on) it gives its last close, with <code>stale: true</code>. <code>chart.setCompareVisible(id, false)</code>
-  hides a line and leaves it out of the auto scale.
+  hides a line and leaves it out of the auto scale, and <code>chart.setCompareColor(id, color)</code> draws it in
+  another colour.
 </p>
 <p>
   The lines follow the price scale. On a percentage or indexed-to-100 scale each line is rebased as
@@ -349,7 +350,8 @@ chart.setPaneScale(spreadId, { percent: true })     // a pane in percent of its 
 <pre><code>{`chart.setScaleMode('percentage')       // each line reads its change on the axis
 chart.getCompareValues()               // [{ id: 'eth', label: 'ETHUSDT', color, visible, close: 2650.4, change: -1.82, stale: false }]
 chart.getCompareValues(barIndex)       // at a bar: the one under the cursor
-chart.setCompareVisible('eth', false)  // hidden, and out of the auto scale`}</code></pre>
+chart.setCompareVisible('eth', false)  // hidden, and out of the auto scale
+chart.setCompareColor('eth', '#1398a8') // drawn in another colour`}</code></pre>
 <p>
   In ChartWidget, Compare on the toolbar (and the + in the object tree) opens the compare dialog: search for a
   symbol, pick how under <strong>Add as</strong> (percent change, own scale, own pane, spread, ratio, or the
@@ -364,7 +366,16 @@ chart.setCompareVisible('eth', false)  // hidden, and out of the auto scale`}</c
   price, and turned back on at its change. The percent scale is never saved:
   a layout and a shared link keep your own. The legend lists each symbol compared in percent
   above the indicators, marked in its line's colour, with its price and its change at the bar under the
-  cursor (the last bar otherwise), an eye to hide it and a button to take it off. Its bars are fetched as deep as the
+  cursor (the last bar otherwise), an eye to hide it, a button to take it off and its settings: a menu to show
+  it another way (any of <strong>Add as</strong>) and to give its line another colour. A symbol compared in
+  another way is an indicator, and its row's more menu offers the other ways too. The legend names each
+  compare as the dialog added it: a symbol on its own scale or pane by its ticker, its price in the decimals of
+  a percent compare's and of its tag (<code>ETHUSDT 1,423.44</code>), a spread and a ratio by what they
+  take from what (<code>BTCUSDT − ETHUSDT</code>, <code>BTCUSDT / ETHUSDT</code>), a correlation by the way's
+  name (<code>Correlation of returns ETHUSDT 20</code>). Where the compare lines at their prices go
+  (by them, all on the left scale or all on the price scale) is the setting <code>compareScale</code>, in the
+  Settings beside the left price scale and in the price scales' right-click menus, and is kept with the
+  other settings. Its bars are fetched as deep as the
   chart's and, when the chart loads older bars, the stretch those add (from a feed without <code>fetchHistoryBefore</code>,
   each again, as deep as the chart's, while the feed has older bars to give), so its line starts where the chart does.
   On a chart type that draws no compare lines it leaves your scale as it is and dims each compare's
@@ -816,7 +827,13 @@ new ChartWidget(host, { features: { 'dock.dataWindow': false } })  // no button 
 <p>
   <strong>Symbol search</strong> opens from the symbol on the toolbar, <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>P</kbd>,
   or a letter typed on the chart, which it starts with. It lists your <code>symbols</code> until something is
-  typed, then asks your feed's search (<code>searchSymbols</code>, or the adapter's) once typing pauses. A row starts
+  typed, then asks your feed's search (<code>searchSymbols</code>, or the adapter's) once typing pauses; meanwhile
+  your symbols that match are listed at once, and a ring in the search box turns while the search runs (an Enter
+  then takes the top result once it comes). The symbols on the chart's exchange whose ticker starts with what was
+  typed come first, those quoted as the chart's symbol is (its <code>currency</code>, else the end of its ticker)
+  before the rest: <code>eth</code> on a Binance BTCUSDT chart lists ETHUSDT before ETHU and an ETH perpetual
+  elsewhere, so Enter keeps the chart on its exchange and its quote. A feed that finds nothing leaves your symbols
+  that match. A row starts
   with a badge (the symbol's logo, else the first letter of its ticker in its kind's colour), then the symbol, its
   name, its kind and its exchange in columns, the chart's own marked. On a phone the exchange goes under the
   ticker, so a long one (SIMULATED, ALL VENUES) reads whole and tells two venues' rows apart. Tabs keep the list to one kind (stocks, crypto)
