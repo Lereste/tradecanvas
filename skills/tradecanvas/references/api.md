@@ -102,6 +102,7 @@ The chart: `new Chart(host, options)`.
 | `getPriceFormatter()` | The chart's price format as a function (`priceFormat`), or null for decimals. |
 | `setTimeFormatter(formatter)` | How times read on the time axis, the crosshair and the tooltip; null for the chart's own. |
 | `formatPrice(price)` | A price as the price axis writes it: in the chart's price format when it has one (`priceFormat`), else at the market's precision or the visible range's, in the number locale. |
+| `formatOrderPrice(price)` | A price an order rests at, or a fill was at, as the chart writes it: `formatPrice`, but for one with a decimal or two more than the market's or the symbol's, written whole. |
 | `setDrawingTool(type)` | Pick a drawing tool to draw with the pointer; null puts it down. |
 | `getDrawingTool()` | The drawing tool picked now, or null. |
 | `setStayInDrawingMode(enabled)` | Keep the drawing tool after each drawing, to draw several in a row (Esc ends). |
@@ -198,7 +199,7 @@ The chart: `new Chart(host, options)`.
 | `getTradingTime()` | The moment an order placed now is placed at, in milliseconds: the clock's, or, while a paper account trades on a replay, the replay's (the time of the last price the account was given). |
 | `getFills()` | The account's fills, oldest first, of every symbol (the latest 1000): the execution adapter's, or `addFill`'s. |
 | `getRealisedPnl()` | The P&L the fills realised since the last `clearFills`, all of them, of every symbol (the marks keep the latest 1000). |
-| `addFill(fill)` | A fill of the account (without an execution adapter, a host reports its own): marked on the chart of its symbol. |
+| `addFill(fill)` | A fill of the account (without an execution adapter, a host reports its own; with one, what its stream does not tell of, read from the broker's history): marked on the chart of its symbol. |
 | `clearFills()` | Forget the fills, of every symbol: their marks, and the profit they realised. |
 | `cancelOrderIntent(orderId)` | Ask for an order to be cancelled: emits `orderCancel`, which an execution adapter carries out (as the × on the order's line does). |
 | `closePositionIntent(positionId)` | Ask for a position to be closed: emits `positionClose`. |
@@ -217,6 +218,8 @@ The chart: `new Chart(host, options)`.
 | `setDataTimeframe(timeframe)` | The interval of the bars given with `setData`, where no stream says it: the legend's title line names it, `timeframeChange` reports it, and indicators kept to some intervals follow it. |
 | `getFeedTime()` | When the connected stream last told anything: its bars, a bar's update, a quote or a price, by the clock (ms); null before it has, and with bars set by hand. |
 | `setSessionPhase(phase)` | Where the market's day stands, as your feed or broker says it: regular hours, before or after them, overnight, an auction, closed, trading halted, or the venue down for maintenance, with the reason and when it ends if known. |
+| `setOrderPriceBand(band)` | The band the exchange takes limit orders in now: a buy at `maxBuy` or under, a sell at `minSell` or over (a futures exchange counts both from the mark price, and sends them with its ticker). |
+| `getOrderPriceBand()` | The band given with `setOrderPriceBand`, or null: each side as a price an order may be at, on the market's grid from inside (the highest step not over the most a buy goes at, the lowest not under the least a sell does). |
 | `getSessionPhase()` | The session phase the host gave with `setSessionPhase` (a copy), or null. |
 | `switchStream(symbol, timeframe)` | Switch symbol or timeframe on an active stream without full reconnect. |
 | `isIndicatorAllowed(id)` | Whether `addIndicator(id)` may add one: indicators on, and `id` listed when `features.indicatorIds` lists any. |
@@ -274,6 +277,7 @@ The chart: `new Chart(host, options)`.
 | `setPanLimits(limits)` | Change free-panning bounds at runtime — see `ChartOptions.freePan` / `panLimits`. |
 | `zoomIn()` | Zoom in a step, about the middle of the plot. |
 | `zoomOut()` | Zoom out a step, about the middle of the plot. |
+| `resetTimeScale()` | The time scale as the chart opened: bars of the width it opens at (a footprint's, as wide as its numbers read), resting at the newest bars, so new ones keep following. |
 | `fitContent()` | Fit all bars on screen with the usual right margin, resting at the live edge — so new bars keep following afterwards. |
 | `on(type, handler)` | Listen to a chart event; the payload is `e.payload`. |
 | `off(type, handler)` | Stop listening: the same event and handler given to `on`. |
@@ -466,9 +470,12 @@ The chart with its toolbar, panels and dialogs: `new ChartWidget(host, options)`
 | `getSlot(name)` | A place for anything of yours: beside the toolbar's chart controls (`'toolbar.left'`) or its panel buttons (`'toolbar.right'`), under the drawing sidebar's switches, on the status bar's left or right, or over the chart (`'chart'`, a layer the pointer passes through). |
 | `setOrderRules(rules)` | The broker's rules for orders in the symbol now: the kinds of order it takes, by the exchange's names, the times in force and the lot. |
 | `toggleAccountPanel(open?)` | Open or close the account panel (no argument: the other way from now). |
+| `setInstantOrders(on)` | Instant orders on or off: on, a press on Sell or Buy on the chart asks for an order at the market, for the quantity in the field between the two buttons; off, it opens the order ticket. |
+| `isInstantOrders()` | Whether instant orders are on (`instantOrders`, `setInstantOrders`, the Trade menu). |
 | `setData(data)` | Load the widget's base series. |
 | `exportState()` | Encode the current view (symbol, timeframe, chart type, scale, indicators, drawings, and the Chart Settings changed from the defaults but the viewer's time zone and number format; for the switches the host's features set, from where they set them). |
 | `importState(encoded)` | Restore a view from an `exportState()` string. |
+| `saveChartImage()` | Save the chart as a PNG named after its symbol and interval, and say so: saved with no word, a press of the camera seemed to do nothing. |
 | `copyChartImage()` | Copy the chart image to the clipboard, with a toast on success/failure. |
 | `printChart()` | Opens the browser's print dialog for the chart alone, under its symbol and interval (`Chart.print`); a toast says when there was nothing to print. |
 | `saveChartPdf()` | Saves the chart as a PDF of one page, named after its symbol and interval (`Chart.toPdf`); a toast says when none could be made. |

@@ -133,7 +133,11 @@ the `SymbolInfo`, as it sends its other events (`emitEvent('symbolInfo', info)`
 in a subclass of these adapters). The chart applies it: the price scale,
 legend and tags take the symbol's decimals, and so do drawing labels, price
 limits and the widget's data window, alerts list and order ticket; the scale's
-ticks take its price step.
+ticks take its price step. Send it again when the exchange changes the price
+step: the grid, the scale and every price written follow at once, a `minTick`
+with no `pricePrecision` gives the decimals itself, and an order placed before
+rests where it was (`chart.formatOrderPrice(price)` writes one that is off the
+new grid whole, where `formatPrice` would round it to a price it is not at).
 
 ## React, Vue, Svelte
 
@@ -354,6 +358,10 @@ chart.setSessionPhase({ phase: 'halted', reason: 'Volatility pause', until: Date
 chart.setSessionPhase('regular'); // 'premarket' | 'postmarket' | 'overnight' | 'auction' | 'closed' | 'maintenance'; null: back to the hours
 // ChartWidget says it in its status bar; halted or in maintenance, its ticket sends no market order and positions are not
 // closed (orders at a price still go). Another symbol starts with none; 'sessionPhaseChange' tells each change.
+// The band a futures exchange takes limits in, from its ticker (it moves with the mark price: give it each time):
+chart.setOrderPriceBand({ maxBuy: 67_553.9, minSell: 66_216.3 }); // one side alone is fine; null takes it away
+// A limit order dragged stops at its side's price; ChartWidget's ticket shows both and sends no limit past its side's.
+// Another symbol starts with none; 'orderPriceBandChange' tells each change. getOrderPriceBand() gives each side on the price grid, from inside.
 // ChartWidget: orderRules / widget.setOrderRules({ orderKinds: [{ code: 'ATO', type: 'market' }], timesInForce: ['day'], lot: 100 })
 // give a broker's own kinds of order; the exchange's name goes with the order as exchangeType.
 // The chart names it on what it asks for; name it in an adapter of your own, and on the prices a paper account is fed:
@@ -398,6 +406,12 @@ then keeps orders safe with these options:
 - `confirmOrders` (on unless `false`): a trade made in one press (a position closed or
   reversed, an order from the right-click menu or the depth ladder) asks first, saying side,
   quantity, price and symbol. The ticket's Place is its own confirmation.
+- `instantOrders` (off unless `true`; `widget.setInstantOrders(on)`, or the trader in the
+  toolbar's Trade menu): Sell and Buy on the chart send an order at the market for the
+  quantity typed between them, where they otherwise open the ticket. It is confirmed first
+  unless `confirmOrders` is `false`, and held back with no live price, in a halt, or off the
+  market's lot. The widget does not keep the choice: `onInstantOrdersChange` tells the app.
+  `features: { instantOrders: false }` never offers it.
 - `feedQuietAfter` (seconds, 60 unless set): a connected feed that tells nothing for that long
   no longer counts as live; the status bar says so and the ticket sends no market order. A
   feed that is not connected also holds back one-press orders and a confirmed bracket or draft.
@@ -417,6 +431,8 @@ const widget = new ChartWidget(document.getElementById('chart')!, {
   timeframe: '1m',
   adapter: new BinanceAdapter(),
   confirmOrders: true,
+  instantOrders: localStorage.getItem('instant') === '1',
+  onInstantOrdersChange: (on) => localStorage.setItem('instant', on ? '1' : '0'),
   feedQuietAfter: 30,
   ticketPlace: 'dock',
   orderRules: { orderKinds: [{ code: 'LO', label: 'Limit', type: 'limit' }, { code: 'MTL', type: 'market' }], timesInForce: ['day'], lot: 100 },
@@ -455,6 +471,32 @@ chart.setPositionGuard((action, positionId, send) => {
     if (yes) send();
   });
 });
+```
+
+Fills: give each the broker's own `id` (a trade or an execution id) and its `symbol`, and it
+is kept once, so what a stream leaves out can be read from the broker's history and given to
+`addFill` with no fill marked, logged or counted twice (one that comes again is left out, and
+no second `executionFill` follows; an id is a fill's own within its symbol, and is remembered
+until `clearFills`). A fill the exchange made to restate a position after a split is no
+trade of the trader's: `reason: 'adjustment'` lists it as "Adjustment" in the widget's History
+and Log and puts no mark on its bar.
+
+```ts
+import type { Chart, FillEvent } from '@tradecanvas/chart';
+
+declare const chart: Chart;
+/** Your broker's fills of the day, each with the id the broker gives it; a split's records flagged. */
+declare function fetchFills(): Promise<{ tradeId: string; symbol: string; orderId: string; side: 'buy' | 'sell'; price: number; size: number; time: number; pnl?: number; rebase: boolean }[]>;
+
+async function reconcileFills(): Promise<void> {
+  for (const row of await fetchFills()) {
+    // With its symbol: a fill that names none is taken for the symbol the chart shows as it comes.
+    const fill: FillEvent = { id: row.tradeId, symbol: row.symbol, orderId: row.orderId, side: row.side, price: row.price, quantity: row.size, time: row.time, pnl: row.pnl };
+    // Those the stream told of already are left out by their id.
+    chart.addFill(row.rebase ? { ...fill, reason: 'adjustment' } : fill);
+  }
+}
+void reconcileFills();
 ```
 
 ## Another symbol's change beside yours, in percent

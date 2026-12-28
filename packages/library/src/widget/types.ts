@@ -256,11 +256,23 @@ export interface ChartWidgetOptions {
   /**
    * Ask before a trade that one press would make: a position closed or reversed (its row in the
    * account panel, its buttons on the chart), an order from the right-click menu or the depth
-   * ladder. The dialog says what it is in full (side, quantity, price, symbol); Enter does it,
+   * ladder, an instant order from Sell or Buy on the chart (`instantOrders`). The dialog says what it is in full (side, quantity, price, symbol); Enter does it,
    * Escape leaves it. On unless this is `false`: one-click trading, for a broker whose traders
    * ask for it. The order ticket is not asked about twice: its Place is the confirmation.
    */
   confirmOrders?: boolean;
+  /**
+   * Start with instant orders on: a press on Sell or Buy on the chart then asks for an order at
+   * the market, for the quantity in the field between the two buttons, where it otherwise opens
+   * the order ticket. It is confirmed first, like any trade one press would make, unless
+   * `confirmOrders` is `false`. Off unless this is `true`; the trader turns it on and off in the
+   * toolbar's Trade menu, and `setInstantOrders` does from code. The widget does not keep the
+   * choice between visits: `onInstantOrdersChange` says when it changes, for an app that does.
+   * `features: { instantOrders: false }` takes the entry away and keeps them off.
+   */
+  instantOrders?: boolean;
+  /** Instant orders were turned on or off: from the Trade menu, by `setInstantOrders`, or by their switch going off. */
+  onInstantOrdersChange?: (on: boolean) => void;
   /**
    * The broker's rules for orders, to start with: see `BrokerOrderRules`. `widget.setOrderRules`
    * gives others as the symbol or the session changes.
@@ -415,6 +427,12 @@ export interface ChartWidgetOptions {
   persistLayouts?: boolean | {
     /** localStorage key prefix. The active symbol is appended. Default `tcw:layout:`. */
     keyPrefix?: string;
+    /**
+     * A prefix to read a symbol's layout from while there is none under `keyPrefix` yet; nothing is
+     * written there. For moving to another prefix without losing what was kept. A grid uses it: each of
+     * its charts keeps its layouts under a prefix of its own, and reads the shared one until it has.
+     */
+    readFrom?: string;
     /** Debounce window before flushing to storage. Default 1500 ms. */
     debounceMs?: number;
   };
@@ -675,7 +693,8 @@ export interface ToolbarCallbacks {
   onChartType: (type: ChartType) => void;
   /** The Indicators button was pressed: open the indicators dialog. */
   onIndicators: () => void;
-  onScreenshot: () => void;
+  /** The camera was pressed: what it opens goes under `anchor` (the button, or "more" where it is folded). */
+  onScreenshot: (anchor: HTMLElement) => void;
   onSettings: () => void;
   onToggleTheme: () => void;
   onToggleReplay?: () => void;
@@ -688,6 +707,8 @@ export interface ToolbarCallbacks {
   onLayouts?: (anchor: HTMLElement) => void;
   onBracket?: (side: 'buy' | 'sell') => void;
   onToggleLadder?: () => void;
+  /** Turn instant orders on or off: a ticked entry of the Trade menu. */
+  onToggleInstant?: () => void;
   /** A new order from the order ticket: in the Trade menu. */
   onOrderTicket?: () => void;
   /** Compare another symbol: the Compare button, beside Indicators. */

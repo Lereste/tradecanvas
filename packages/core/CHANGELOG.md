@@ -1,5 +1,57 @@
 # @tradecanvas/core
 
+## 3.18.0
+
+### Patch Changes
+
+- 148fecb: A review of `ChartWidget` and `ChartWidgetGrid`, and what it fixed.
+
+  - Enter places a bracket only on the chart in use: not from a text field elsewhere on the page, not on two charts at once, and not from the bracket bar's Cancel or its − and + buttons, where it sent the order.
+  - In a grid with **Drawings** synced, a chart that joins a symbol another chart shows (added by a larger layout, by a change of symbol, or reading a layout kept for the symbol) keeps both charts' drawings. The first drawing made after it wiped the other chart's.
+  - A grid's shortcuts go to its active chart after a press on the grid's own bar, before any chart was pressed, and in a chart added by a larger layout. The drawing shortcuts (undo, delete, copy, paste) follow the chart whose toolbar or menu was pressed, not the one whose plot was pressed last.
+  - Charts a grid adds later open in the theme it was given, and a switch between dark and light on one chart keeps the others' own `Theme`.
+  - A grid opening a saved layout of fewer charts no longer keeps the charts the previous layout had beyond them.
+  - A grid's **Time** sync led by a Renko, Kagi or other chart that draws bars of its own sends the times on screen.
+  - With `persistLayouts`, each chart of a grid keeps a symbol's indicators and drawings under a prefix of its own (`tcw:layout:1:`…): two charts on one symbol wrote over each other's. The first chart keeps the prefix given, and the others read it until they have kept something. New `persistLayouts.readFrom` does the same for a widget moved to another `keyPrefix`.
+  - A grid taken off the page gives no picture (`toCanvas`, `screenshotDataURL`, `print`, `toPdf` return null or false) where it threw.
+  - A menu as tall as the room beside its button no longer passes the window's edge by its padding and border.
+  - The drawing toolbar's colour, width and style choices open inside the chart: above the toolbar when there is no room under it, and moved in from the right edge. In a narrow chart or a grid's cell they were cut.
+  - A toast stands above the bar of a bracket being placed, where it was behind it, and the docked watchlist's column names stay under the page's header when the list is scrolled.
+  - With a part of the host's page round the widget in fullscreen (a panel, a grid of charts), the widget's dialogs and menus open inside it; they opened on the page's body, unseen. A grid saving an unnamed layout with Ctrl+S while one of its charts is fullscreen leaves the fullscreen before it asks for the name.
+  - A symbol or an interval picked on one chart while a grid opens a layout reaches the charts linked to it once the layout has opened; it stayed on that chart.
+  - An interval being typed shows over the dock's sheet in a narrow widget, and a tool group's list opens over the drawing style panel; each was cut off by the other.
+  - A tooltip shows over a dialog or a menu its control is in.
+  - The keyboard's focus ring is whole on the account panel's tabs, the watchlist's sort buttons, the Buy and Sell quote buttons, the symbol search's kind tabs on a phone, and the first row of the indicators dialog, which also no longer scrolls under its heading.
+
+  `@tradecanvas/mcp`: the catalog knows `persistLayouts.readFrom`.
+
+  - Less work as the crosshair is followed: the Sell and Buy buttons on the chart no longer lay the page out again at each frame of the legend, and the Data Window keeps its rows and writes only the figures that changed.
+  - @tradecanvas/commons@3.18.0
+
+## 3.17.1
+
+### Patch Changes
+
+- 297fd5d: A compare line's name stays inside the plot: where its line ends under the price axis (its last bar on screen partly past the plot), or by the plot's left edge, the name is moved in, where the axis cut its last letters or the left scale its mark.
+  - @tradecanvas/commons@3.17.1
+
+## 3.17.0
+
+### Minor Changes
+
+- 67d1e25: A compare is changed from the legend: a compare line's row has a settings button with a menu to show it another way and to draw its line in another colour, and a compare that is an indicator offers the other ways in its more menu. `chart.setCompareColor(id, color)` redraws a compare line in another colour, told as `compareChange` with `change: 'color'`. Where the compare lines at their prices go is the widget setting `compareScale`, in the Settings and kept with the others. Compares are named alike in the legend: a symbol on its own scale or pane by its ticker, its price in a percent compare's decimals; a spread and a ratio by what they take from what ("BTCUSDT − ETHUSDT", "BTCUSDT / ETHUSDT"); a correlation of returns as the compare dialog names it.
+
+  A legend name too long for its row ends in an ellipsis before the row's buttons.
+
+- 91f0e58: The left price scale is dragged and right-clicked on its own. While it reads lines of its own (compare lines, overlays on it), a drag on it stretches it and leaves the price scale as it is, where it did nothing; a double-click on it, or the new `chart.resetLeftPriceScale()`, fits it again. The stretch stays while its lines scroll off screen and back; other lines on it start as fit. A right-click there gives `chartContextMenu` the area `'priceAxis'` with `side: 'left'` and no price, and `ChartWidget` opens the left scale's own menu: its reset, where the compare lines go (by their prices, all on the left scale or all on the price scale, offered on the price axis's menu too) and the settings. The left scale's labels give way to its tags, as the price scale's do, and a compare added on a scale of its own is tagged there as a compare line is, with the indicators' value tags off. On a percent or indexed scale the last price's tag reads as the scale does, not in price. In core, `AxisScaleCallback` and the axis double-click are given where the drag or click was, `IndicatorEngine.getLatestOverlayValues` takes `otherSymbolsOnly`, and `AxisStrips.left.scales` is true when the strip scales its own range.
+
+### Patch Changes
+
+- 97e3e93: Reset chart view (Alt+R) goes back to the view the chart opened on, the newest bars at the opening width, where it zoomed out to every bar loaded; `chart.resetTimeScale()` does it on a `Chart`, and `Viewport.getOpeningSlot()` gives that width. On a plot under 480 px the order book's lane takes a fifth, and with the book on, the volume profile and the book together take at most a third, so the newest candles stay in view on a phone. No axis label shows half covered: the crosshair's, a drawing's and the time zone's tags clear the time labels under them, a pane's scale writes no label over its border, and the widget's notes stand clear of the time axis. The toolbar's camera opens a menu (save, copy, print, PDF), names the image after the symbol and interval and says it was saved. The replay's status dot is a play mark.
+- Updated dependencies [67d1e25]
+- Updated dependencies [91f0e58]
+  - @tradecanvas/commons@3.17.0
+
 ## 3.16.0
 
 ### Minor Changes

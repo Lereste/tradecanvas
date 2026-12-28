@@ -29,6 +29,7 @@ import type {
   TradingConfig,
   MarketConfig,
   PriceLimitInfo,
+  OrderPriceBand,
   Locale,
   StreamConfig,
   ConnectionState,
@@ -48,13 +49,14 @@ import type {
   ExecutionConfig,
   CrosshairCursor,
 } from '@tradecanvas/commons';
-import { isValidTimeZone, sessionMinute, symbolTimeZone, tradingDayStart, LayerType, setLocale as setGlobalLocale, computePriceLimits, readSessionPhase, createMarketTheme, priceStepAt, PRICE_AXIS_WIDTH, autoPricePrecision, formatPrice, stepDecimals, priceFormatterFor, fractionTick, priceDecimals } from '@tradecanvas/commons';
+import { restingPriceDecimals, isValidTimeZone, sessionMinute, symbolTimeZone, tradingDayStart, LayerType, setLocale as setGlobalLocale, computePriceLimits, readSessionPhase, createMarketTheme, priceStepAt, PRICE_AXIS_WIDTH, autoPricePrecision, formatPrice, stepDecimals, priceFormatterFor, fractionTick, priceDecimals } from '@tradecanvas/commons';
 import { CHART_SPACING } from '@tradecanvas/commons';
 import type { BarLayout, ChartDensity, ChartImageOptions, ChartPdfOptions, ChartPrintOptions, ChartSpacing, ChartTypeOptions, DataUpdatePayload, FontConfig, IndicatorId, IndicatorParamsFor, PriceFormatter, PriceFraction, ShapeConfig, TimeFormatter } from '@tradecanvas/commons';
 import type { ResolvedLayout, ChartStyleKey, ChartStyleOverrides, ChartStyleOverridesPatch, IndicatorIntervals, IndicatorStyleConfig, PaneStyle, ResolvedChartStyle, StyleLayer } from '@tradecanvas/commons';
 import { readChartTypeOptions, tickBarCount, barTimeUnit, readChartStyleOverrides, readIndicatorPlotStyles, readPaneStyle } from '@tradecanvas/commons';
 import { PriceLines, type BidAsk, SymbolSeriesStore, CompareSymbolIndicator, CompareSymbolPaneIndicator, SpreadIndicator, CorrelationCoefficientIndicator, CorrelationLogIndicator, axisTimes, HiLoRenderer, PointAndFigureRenderer, isPriceLevelAlert, loadWebGL, gpuContextsLeft, whenGpuContextFree, idleCssCursor, isCrosshairCursor } from '@tradecanvas/core';
-import type { GpuRenderer, IndicatorReplaced, RendererMode } from '@tradecanvas/core';
+import type { BoundedOrder, GpuRenderer, IndicatorReplaced, PriceBounds, RendererMode } from '@tradecanvas/core';
+import { boundsOnGrid } from '@tradecanvas/core';
 import { canCopyImage, canvasBlob, canvasDataURL, canvasReadable, canvasesToPdf, copyImage, downloadImage, imageFileName, imageRatio, picturePixels, pictureSize, printCanvas } from '@tradecanvas/core';
 import { barShapeOf, heirOf, indicatorWorkerPool, INDICATOR_WORKER_MIN_BARS, THEME_LOOK_KEYS, valuePlots, panelScale, panelScaleTexts, panelTagText, type IndicatorWorkerLease } from '@tradecanvas/core';
 import { regularHoursFilter } from './regularHours.js';
@@ -246,6 +248,18 @@ const FULL_HEIGHT_DRAWINGS = new Set(['verticalLine', 'crossLine']);
 function soundLimits(limits: PriceLimitInfo): boolean {
   const { ceiling, floor, reference } = limits;
   return [ceiling, floor, reference].every(Number.isFinite) && floor > 0 && floor <= reference && reference <= ceiling;
+}
+
+/** The band as it is kept: each side that is a price above zero, or null with neither. */
+function readOrderPriceBand(band: OrderPriceBand | null): OrderPriceBand | null {
+  const price = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
+  if (!band || (!price(band.maxBuy) && !price(band.minSell))) return null;
+  return { ...(price(band.maxBuy) ? { maxBuy: band.maxBuy } : {}), ...(price(band.minSell) ? { minSell: band.minSell } : {}) };
+}
+
+/** Whether an order's price is one the band holds: a limit's, and a stop-limit's limit. A stop's is where it wakes. */
+function bandHolds(order: BoundedOrder | undefined): order is BoundedOrder {
+  return order !== undefined && (order.type === 'limit' || order.type === 'stopLimit');
 }
 
 export class Chart {
@@ -554,6 +568,8 @@ export class Chart {
   private feedToldAt: number | null = null;
   /** Where the market's day stands, as the host said it (`setSessionPhase`); null: not said, for the symbol on the chart. */
   private sessionPhase: SessionPhaseInfo | null = null;
+  /** The band the exchange takes limit orders in now (`setOrderPriceBand`); null with none. */
+  private orderPriceBand: OrderPriceBand | null = null;
   /** Asked before a button on the chart closes or reverses a position (`setPositionGuard`). */
   private positionGuard: ((action: 'positionClose' | 'positionReverse', positionId: string, send: () => void) => void) | null = null;
   /** Asked before a bracket or a draft order is sent on being confirmed (`setOrderGate`). */
@@ -767,7 +783,7 @@ export class Chart {
     // A price set by hand (a line dragged, a bracket, the right-click menu) is a price of the market: on its step.
     this.tradingManager.setPriceRounding((price) => this.roundPrice(price));
     // And an order's own is one of today's: inside the day's ceiling and floor, where the market has them.
-    this.tradingManager.setOrderPriceBounds(() => this.getPriceLimits());
+    this.tradingManager.setOrderPriceBounds((order) => this.orderBounds(order));
     this.tradingManager.setEventCallback((event, data) => {
       // An order asked for on the chart itself (a draft confirmed, the engine's own menu) goes out with an id, as one asked for by code.
       const payload = event === 'orderPlace' ? this.withClientOrderId(data as import('@tradecanvas/commons').OrderPlaceIntent) : data;
@@ -1382,7 +1398,7 @@ export class Chart {
         return true;
       }
       return false;
-    });
+    }, () => this.features.trading && this.tradingManager.isBracketActive());
 
     // Shift-drag measure tool — transient overlay. Coords resolved via
     // viewport + displayData so the ruler sticks to the data during zoom.
@@ -1464,9 +1480,17 @@ export class Chart {
 
   // --- Data ---
 
-  /** Show these bars, oldest first (put in time order when they are not; the last given for a time is kept). */
+  /**
+   * Show these bars, oldest first (put in time order when they are not; the last given for a time is kept).
+   * A bar the chart cannot take is left out, and the console told how many were: one whose time
+   * or prices are not numbers (a price as text is not read as a number), with a price below zero
+   * or a high under its low.
+   */
   setData(data: DataSeries): void {
     this.loadSeries(data, false);
+    const leftOut = this.series.leftOut();
+    // An empty chart with no word of why is the hardest to work out: say it once per load.
+    if (leftOut > 0) console.warn(`setData left out ${leftOut} of ${data.length} bars: a bar needs numbers for time, open, high, low and close (a price as text, "101.5", is not read as a number), no price below zero and a high not under its low.`);
   }
 
   /**
@@ -2994,6 +3018,19 @@ export class Chart {
     return formatPrice(price, this.marketPricePrecision ?? autoPricePrecision(min, max), this.numberLocale);
   }
 
+  /**
+   * A price an order rests at, or a fill was at, as the chart writes it:
+   * `formatPrice`, but for one with a decimal or two more than the market's
+   * or the symbol's, written whole. An order placed before its market's
+   * price step grew rests off today's grid, and the scale's decimals would
+   * write it at a price it is not at (0.241375 as 0.24138). The order's tag
+   * on the price axis is written this way.
+   */
+  formatOrderPrice(price: number): string {
+    if (this.priceFormatter || this.marketPricePrecision == null) return this.formatPrice(price);
+    return formatPrice(price, restingPriceDecimals(price, this.marketPricePrecision), this.numberLocale);
+  }
+
   // --- Drawing tools ---
 
   /** Pick a drawing tool to draw with the pointer; null puts it down. */
@@ -3697,6 +3734,8 @@ export class Chart {
   setSymbol(symbol: string): void {
     // The phase said was the last symbol's; said while the bars had no name, it is this one's.
     if (symbol !== this.tradedSymbol && this.tradedSymbol !== '') this.setSessionPhase(null);
+    // And the band orders are taken in, which is counted from that symbol's mark price.
+    if (symbol !== this.tradedSymbol && this.tradedSymbol !== '') this.setOrderPriceBand(null);
     this.showTradingOf(symbol);
     this.tellIndicatorsSymbol(true);
   }
@@ -3740,6 +3779,8 @@ export class Chart {
     const multiplier = this.marketConfig?.contractMultiplier;
     const sized = size && size.risk !== undefined && size.multiplier === undefined && multiplier !== undefined ? { ...size, multiplier } : size;
     this.tradingManager.startBracket(side, price, sized);
+    // Started from a toolbar or by the host, not by a press on the chart: of several charts placing, Enter is this one's.
+    this.interactionManager.claimKeys();
     return true;
   }
 
@@ -3751,6 +3792,16 @@ export class Chart {
   /** The bracket being placed: its side, its three prices and the quantity its size gives it now. Null with none. */
   getBracket(): BracketDraft | null {
     return this.features.trading ? this.tradingManager.getBracket() : null;
+  }
+
+  /**
+   * Among several charts on a page, this one is the one in use, as after a press on its surface: the
+   * drawing shortcuts (undo, delete, copy and paste) and Enter go to it. Its widget says so on a press
+   * anywhere in it, and a grid for its active chart.
+   * @internal
+   */
+  claimKeys(): void {
+    this.interactionManager.claimKeys();
   }
 
   /** Drop the bracket being placed. */
@@ -3927,7 +3978,8 @@ export class Chart {
    * The account's fills, oldest first, of every symbol (the latest 1000): the
    * execution adapter's, or `addFill`'s. Each has its `symbol`: its own, else
    * its position's or its order's, else the one the chart showed as it came.
-   * The chart marks those of the symbol it shows.
+   * The chart marks those of the symbol it shows, but for the ones the
+   * exchange made to restate a position (`reason: 'adjustment'`).
    */
   getFills(): import('@tradecanvas/commons').FillEvent[] {
     return this.book.getFills();
@@ -3938,15 +3990,24 @@ export class Chart {
     return this.book.realisedPnl();
   }
 
-  /** A fill of the account (without an execution adapter, a host reports its own): marked on the chart of its symbol. */
+  /**
+   * A fill of the account (without an execution adapter, a host reports its
+   * own; with one, what its stream does not tell of, read from the broker's
+   * history): marked on the chart of its symbol. One that names an `id` the
+   * account was told already, of the same symbol, is that fill come again:
+   * it is left out, and no `executionFill` follows it. Fills are kept in the
+   * order they are told, so one read late is the last of them whatever its
+   * time.
+   */
   addFill(fill: import('@tradecanvas/commons').FillEvent): void {
     if (!this.features.trading) return;
     this.tellFill(fill);
   }
 
-  /** A fill kept with its symbol, marked where the chart shows that symbol, and told. */
+  /** A fill kept with its symbol, marked where the chart shows that symbol, and told. One the account has already (by its `id`) is not told again. */
   private tellFill(fill: import('@tradecanvas/commons').FillEvent): void {
     const told = this.book.addFill(fill, this.tradedSymbol);
+    if (told === null) return;
     if (ofSymbol([told], this.tradedSymbol).length > 0) this.tradingManager.addFill(told);
     this.eventBus.emit('executionFill', told);
   }
@@ -4401,6 +4462,7 @@ export class Chart {
       // The phase said was the other symbol's: this one's is not known until the host says it. Taken
       // back first, so what follows symbolChange reads none.
       if (previousSymbol !== null) this.setSessionPhase(null);
+      if (previousSymbol !== null) this.setOrderPriceBand(null);
       this.eventBus.emit('symbolChange', { symbol, previous: previousSymbol });
     }
     // Its bars are still to come, and compute everything: the old ones are not computed for the new interval.
@@ -4467,6 +4529,61 @@ export class Chart {
     if (next?.phase === was?.phase && next?.reason === was?.reason && next?.until === was?.until) return;
     this.sessionPhase = next;
     this.eventBus.emit('sessionPhaseChange', { phase: next ? { ...next } : null });
+  }
+
+  /**
+   * The band the exchange takes limit orders in now: a buy at `maxBuy` or
+   * under, a sell at `minSell` or over (a futures exchange counts both from
+   * the mark price, and sends them with its ticker). Give it again as the
+   * feed sends it; one side alone is taken, and a side that is no price above
+   * zero is left out. A limit order dragged on the chart stops at its side's
+   * price, a stop-limit's limit with it; a stop order's own price is where it
+   * wakes, and is not held. `ChartWidget` shows both in its order ticket and
+   * sends no limit past its side's. It is the symbol's: another symbol starts
+   * with none. Null takes it away. `orderPriceBandChange` tells each change.
+   *
+   * ```ts
+   * feed.on('ticker', (t) => chart.setOrderPriceBand({ maxBuy: t.buyLimit, minSell: t.sellLimit }));
+   * ```
+   */
+  setOrderPriceBand(band: OrderPriceBand | null): void {
+    const next = readOrderPriceBand(band);
+    const was = this.orderPriceBand;
+    if (next?.maxBuy === was?.maxBuy && next?.minSell === was?.minSell) return;
+    this.orderPriceBand = next;
+    this.eventBus.emit('orderPriceBandChange', { band: this.getOrderPriceBand() });
+  }
+
+  /**
+   * The band given with `setOrderPriceBand`, or null: each side as a price an
+   * order may be at, on the market's grid from inside (the highest step not
+   * over the most a buy goes at, the lowest not under the least a sell does).
+   * An exchange counts it from the mark price, which is seldom on the grid.
+   */
+  getOrderPriceBand(): OrderPriceBand | null {
+    const band = this.orderPriceBand;
+    if (!band) return null;
+    const round = (price: number): number => this.roundPrice(price);
+    const maxBuy = band.maxBuy === undefined ? undefined : boundsOnGrid(round, { floor: -Infinity, ceiling: band.maxBuy })?.ceiling;
+    const minSell = band.minSell === undefined ? undefined : boundsOnGrid(round, { floor: band.minSell, ceiling: Infinity })?.floor;
+    return { ...(maxBuy === undefined ? {} : { maxBuy }), ...(minSell === undefined ? {} : { minSell }) };
+  }
+
+  /**
+   * The prices an order may be set at by hand: inside the day's limits, and for a limit's own
+   * price inside its side of the exchange's band, whichever is nearer. Asked with no order (a
+   * draft, the menu), the day's limits alone.
+   */
+  private orderBounds(order?: BoundedOrder): PriceBounds | null {
+    const day = this.getPriceLimits();
+    const band = bandHolds(order) ? this.orderPriceBand : null;
+    if (!band || !order) return day;
+    const dayFloor = day?.floor ?? -Infinity;
+    const dayCeiling = day?.ceiling ?? Infinity;
+    // A band past the day's limits leaves the day's price nearest it: the day's limits hold whatever the band says.
+    const ceiling = order.side === 'buy' ? Math.max(Math.min(dayCeiling, band.maxBuy ?? Infinity), dayFloor) : dayCeiling;
+    const floor = order.side === 'sell' ? Math.min(Math.max(dayFloor, band.minSell ?? -Infinity), dayCeiling) : dayFloor;
+    return Number.isFinite(ceiling) || Number.isFinite(floor) ? { floor, ceiling } : null;
   }
 
   /** The session phase the host gave with `setSessionPhase` (a copy), or null. */
@@ -5164,6 +5281,20 @@ export class Chart {
     const chartWidth = this.viewport.getState().chartRect.width;
     this.viewport.zoom(-0.2, chartWidth / 2);
     this.updateViewportAndRender();
+  }
+
+  /**
+   * The time scale as the chart opened: bars of the width it opens at (a
+   * footprint's, as wide as its numbers read), resting at the newest bars,
+   * so new ones keep following. `fitContent` shows every bar loaded instead.
+   */
+  resetTimeScale(): void {
+    if (this.getDisplayData().length === 0) return;
+    const footprint = this.options.chartType === 'footprint';
+    this.viewport.setBarSlot(footprint ? FOOTPRINT_OPENING_SLOT : this.viewport.getOpeningSlot());
+    this.updateViewportAndRender();
+    // A type that reshapes the bars into a few columns (Renko) fills the plot, as it opened.
+    this.fitFewColumns();
   }
 
   /**
@@ -6040,7 +6171,10 @@ export class Chart {
   /**
    * What is known about the symbol on the chart — usually from the stream's
    * adapter (`resolveSymbol`), which a connected chart asks by itself. Its
-   * price precision applies unless `setMarket` set one; its zone
+   * price precision applies unless `setMarket` set one, and with none its
+   * price step's decimals (`minTick`). Give it again when the exchange
+   * changes the step: the grid, the scale and every price written follow at
+   * once, and the orders placed before rest where they were. Its zone
    * (`timeZone`) backs `setTimeZone('exchange')` and dates daily bars; its
    * hours feed the session shading.
    */
@@ -6058,7 +6192,7 @@ export class Chart {
     this.engine.requestRender(LayerType.Hover);
     this.priceAxis.setPriceTick(this.symbolInfo?.minTick ?? null);
     if (this.marketConfig?.pricePrecision === undefined) {
-      this.applyPricePrecision(this.symbolInfo?.pricePrecision ?? null);
+      this.applyPricePrecision(this.symbolInfo?.pricePrecision ?? this.tickDecimals());
     }
     const windows = (this.symbolInfo?.sessions ?? []).flatMap((session) => {
       const startMinute = sessionMinute(session.start);
@@ -6076,6 +6210,12 @@ export class Chart {
     this.tellIndicatorsSymbol(compute);
     this.updateViewportAndRender();
     this.eventBus.emit('symbolInfoChange', { info: this.symbolInfo });
+  }
+
+  /** The decimals of the symbol's price step (`minTick`), where it gives one: prices on a grid are written in the grid's decimals. */
+  private tickDecimals(): number | null {
+    const tick = this.symbolInfo?.minTick;
+    return typeof tick === 'number' && Number.isFinite(tick) && tick > 0 ? stepDecimals(tick) : null;
   }
 
   /** What is known of the symbol: its name, exchange, tick size (`setSymbolInfo`, or the feed's). */

@@ -93,7 +93,44 @@ feed.setBars('AAPL', '1d', history)
 chart.connect({ feed, symbol: 'AAPL', timeframe: '1d' })
 
 feed.pushBar('AAPL', '1d', formingBar)        // again and again as it forms
-feed.pushBar('AAPL', '1d', finalBar, true)    // closed`}</code></pre>
+feed.pushBar('AAPL', '1d', finalBar, true)    // closed
+
+// Later: the exchange revises a bar already in the history.
+const old = history[history.length - 5]
+feed.pushBar('AAPL', '1d', { ...old, close: 187.4 })   // same time as the old bar: replaces it`}</code></pre>
+<p>
+  A correction is matched by <code>time</code> alone, so it must be exactly the <code>time</code> of
+  the bar it replaces, not just one in the same day. It replaces the whole bar, so send every value,
+  not only the changed one. An older bar is final whatever the fourth argument says. If no bar of the
+  series has that <code>time</code>, <code>pushBar</code> throws a <code>RangeError</code> and changes
+  nothing: it doesn't insert a missing bar. To add one, call <code>setBars</code> with the full
+  history. That reaches the chart on its next load, not at once.
+</p>
+
+<h3 id="repeated-snapshots">Snapshots your own socket repeats</h3>
+<p>
+  If your app writes whole bar snapshots straight to a headless chart, a socket that reconnects may send
+  the latest snapshot again. <code>chart.updateLastBar(bar)</code> (or <code>appendBar</code>) places a bar by its
+  <code>time</code>: a bar at the last bar's time replaces it, a later one is added, an older one is left out.
+  The same snapshot twice leaves one bar, and a revised one at that time overwrites it. This holds when
+  <code>volume</code> is the bar's total so far, as a snapshot carries it. Send the total, never add each
+  receipt to the bar's volume yourself: that counts a repeated snapshot twice. Trade sizes are different, each
+  trade is new volume, and <code>updateLastBarFromTick</code> adds it to the forming bar.
+</p>
+<pre><code>{`const T = 1_700_000_000_000   // the bar's start, in ms
+const bar = (time: number, close: number, volume: number) =>
+  ({ time, open: close, high: close, low: close, close, volume })
+
+// the chart starts empty
+chart.updateLastBar(bar(T, 100, 10))           // 1 bar, volume 10
+chart.updateLastBar(bar(T, 100, 10))           // same snapshot again after the reconnect: still 1 bar, volume 10
+chart.updateLastBar(bar(T, 101, 12))           // revised snapshot at T: still 1 bar, volume 12
+chart.updateLastBar(bar(T + 60_000, 102, 3))   // a newer candle: 2 bars, volumes 12 and 3`}</code></pre>
+<p>
+  The chart does not promise to skip the repeat: the call still runs, with the same values. If your code
+  counts receipts, such as a running volume total kept outside the chart, compare the bar's <code>time</code>
+  and <code>volume</code> with the last one you took first.
+</p>
 
 <h2>DataAdapter interface</h2>
 <pre><code>{`interface DataAdapter {
@@ -121,7 +158,7 @@ feed.pushBar('AAPL', '1d', finalBar, true)    // closed`}</code></pre>
   <code>symbol</code>, and what the feed knows of the rest: a readable name (<code>description</code>), the
   <code>exchange</code>, the <code>type</code> in the feed's own words (<code>'stock'</code>, <code>'futures'</code>,
   <code>'Cổ phiếu'</code>…), a <code>logo</code> the widget's symbol search shows, the <code>pricePrecision</code>,
-  <code>minTick</code>, <code>currency</code>, <code>timeZone</code> and <code>sessions</code>. A feed whose prices run behind the market says by how much in <code>delayMinutes</code> (15 for most exchanges' free data): the widget's status bar then reads "Delayed 15 min" where it reads "Live", with a dot of its own. During a replay it reads "Replay", with a square dot: the prices on screen are the replay's.
+  <code>minTick</code>, <code>currency</code>, <code>timeZone</code> and <code>sessions</code>. A feed whose prices run behind the market says by how much in <code>delayMinutes</code> (15 for most exchanges' free data): the widget's status bar then reads "Delayed 15 min" where it reads "Live", with a dot of its own. During a replay it reads "Replay", with a play mark for its dot: the prices on screen are the replay's.
 </p>
 
 <h2 id="built-timeframes">Timeframes the feed lacks</h2>
@@ -142,9 +179,32 @@ feed.pushBar('AAPL', '1d', finalBar, true)    // closed`}</code></pre>
 
 <h2 id="symbol-info">Symbol details the feed learns later</h2>
 <p>
-  A connected chart asks <code>resolveSymbol</code> once. A feed that learns the symbol's details only later (on its first message, say) sends them with a <code>symbolInfo</code> event, and the chart applies them: the symbol's decimals (<code>pricePrecision</code>) on the price scale, the legend and the tags, and on the drawings' labels, the day's price limits, pivot labels, the measure and the market profile too; in the widget, on the data window, the alerts list, the order ticket and the account panel; the scale's ticks on its price step (<code>minTick</code>); the exchange's hours. A market's decimals (<code>setMarket</code>) go to the same places and come before the symbol's. Without either, a drawing's label keeps the decimals of its price's size, grouped in the number locale as the axis is. The widget's watchlist writes each symbol at the <code>pricePrecision</code> its entry in <code>symbols</code> gives, and by the size of its price without one: two decimals from 1,000, four from 1, four significant figures under 1, however small.
+  A connected chart asks <code>resolveSymbol</code> once. A feed that learns the symbol's details only later (on its first message, say) sends them with a <code>symbolInfo</code> event, and the chart applies them: the symbol's decimals (<code>pricePrecision</code>) on the price scale, the legend and the tags, and on the drawings' labels, the day's price limits, pivot labels, the measure and the market profile too; in the widget, on the data window, the alerts list, the order ticket and the account panel; the scale's ticks on its price step (<code>minTick</code>); the exchange's hours. A market's decimals (<code>setMarket</code>) go to the same places and come before the symbol's. Without either, a drawing's label keeps the decimals of its price's size, grouped in the number locale as the axis is. The widget's watchlist writes each symbol at the <code>pricePrecision</code> its entry in <code>symbols</code> gives. Without one, a price of 1 or more is written in as many decimals as its feed has sent it with, the most seen and two at the least (60.21, 50.00, 1.23456), and a price under 1 in four significant figures, however small. Each figure's column stays as wide as the widest it has shown, so a price that ticks shorter moves nothing; the change column's name sorts the rows by their change, most first, least first, then in the list's own order.
 </p>
 <pre><code>{`emit('symbolInfo', { symbol: 'VNM', pricePrecision: 0, minTick: 10, currency: 'VND' })   // as your adapter sends its other events`}</code></pre>
+
+<h3 id="price-step-change">When the exchange changes the price step</h3>
+<p>
+  An exchange changes a contract's price step while it trades. Send the symbol's details again, in a
+  <code>symbolInfo</code> event or with <code>chart.setSymbolInfo</code>, and the chart follows at once: prices set by
+  hand land on the new grid (<code>roundPrice</code>, <code>getPriceStep</code>), the scale's ticks keep to it, and
+  every price is written in its decimals. A <code>minTick</code> with no <code>pricePrecision</code> gives the decimals
+  itself: a step of 0.000001 writes six. The widget's account panel writes its rows again, with no bar or order to
+  prompt it, and its order ticket holds a price to the symbol's step as it does to a market's: a price typed off it,
+  or left in an open ticket when the step grew, is named before the order goes.
+</p>
+<p>
+  The orders placed before rest where they were, as they do on the exchange. Where the step grew, such an order is
+  off the new grid, and the scale's decimals would write it at a price it is not at (0.241375 as 0.24138): its tag on
+  the price axis, and its row and its fills in the account panel, write it whole. <code>chart.formatOrderPrice(price)</code>
+  writes a price that way for a list of your own; a price with more than two decimals over the scale's is taken for
+  a value worked out, and written as <code>formatPrice</code> writes it. Moved by hand, such an order lands on the new grid.
+</p>
+<pre><code>{`chart.setSymbolInfo({ symbol: 'DYMUSDT', minTick: 0.00001 })   // 0.24137
+chart.setSymbolInfo({ symbol: 'DYMUSDT', minTick: 0.000001 })  // the step now: 0.241370, and a drag lands on 0.241375
+
+chart.formatPrice(0.241375)       // "0.24138" on a scale of five decimals
+chart.formatOrderPrice(0.241375)  // "0.241375": where the order rests`}</code></pre>
 
 <h2 id="corrections">A bar the feed corrects</h2>
 <p>

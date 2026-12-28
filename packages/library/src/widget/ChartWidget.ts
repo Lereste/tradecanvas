@@ -1,5 +1,5 @@
 import type { ChartType, CrosshairCursor, DataUpdatePayload, DrawingToolType, FeaturesConfig, HistoryLoadPayload, OHLCBar, Quote, SymbolInfo, Theme, TimeFrame, TimeZoneSetting } from '@tradecanvas/commons';
-import { barTimeUnit, marketStatus, offsetAt, stepDecimals, timeframeFollowsDays, tzLabel } from '@tradecanvas/commons';
+import { TIME_AXIS_HEIGHT, barTimeUnit, marketStatus, offsetAt, stepDecimals, timeframeFollowsDays, tzLabel } from '@tradecanvas/commons';
 import { settingToTimezone, timezoneOptions, timezoneToSetting } from './widgetTimezones.js';
 import { installFormControls } from './formControls.js';
 import { Chart } from '../Chart.js';
@@ -47,6 +47,7 @@ import { WidgetSelectionToolbar } from './WidgetSelectionToolbar.js';
 import { DrawingDefaultsStore, DrawingTemplateStore } from './DrawingTemplateStore.js';
 import type { WidgetDrawingSettings } from './WidgetDrawingSettings.js';
 import { WidgetContextMenu } from './WidgetContextMenu.js';
+import { WidgetPictureMenu } from './WidgetPictureMenu.js';
 import { TEXT_LAYOUTS, TEXT_PLACES } from './drawingText.js';
 import { WidgetInlineText } from './WidgetInlineText.js';
 import { chartMenuEntries, priceEntries } from './chartMenu.js';
@@ -80,7 +81,7 @@ import { WidgetTooltip } from './WidgetTooltip.js';
 import { WidgetIndicatorLegend } from './WidgetIndicatorLegend.js';
 import { formatIndicatorValue } from './legendValues.js';
 import { currencyDecimals, fixedText, numberText } from './numberText.js';
-import { RANGE_PRESETS, SYMBOL_INDICATOR_IDS, adapterFromFeed, downloadBlob, fileNamePart, imageFileName, indicatorCategory, indicatorGroup, isCrosshairCursor, isMarkerPlot, sourceParam, valuePlots } from '@tradecanvas/core';
+import { RANGE_PRESETS, SYMBOL_INDICATOR_IDS, adapterFromFeed, canCopyImage, downloadBlob, downloadImage, fileNamePart, imageFileName, indicatorCategory, indicatorGroup, isCrosshairCursor, isMarkerPlot, sourceParam, valuePlots } from '@tradecanvas/core';
 import type { BracketSize } from '@tradecanvas/core';
 import { WidgetBracketBar } from './WidgetBracketBar.js';
 import { WidgetQuoteButtons } from './WidgetQuoteButtons.js';
@@ -109,7 +110,8 @@ import { WidgetTrading, refusalReason, type TradingHost } from './WidgetTrading.
 import { WidgetMenus, type MenusHost } from './WidgetMenus.js';
 import { WidgetLegendView, type LegendHost, legendRowInset, STACK_GAP } from './WidgetLegendView.js';
 import { WidgetCommands, type CommandsHost } from './WidgetCommands.js';
-import { WidgetLayouts, type LayoutsHost } from './WidgetLayouts.js';
+import { DEFAULT_LAYOUT_KEY_PREFIX, WidgetLayouts, type LayoutsHost } from './WidgetLayouts.js';
+import { toastBottom } from './toastPlace.js';
 import { WidgetDockArea, type DockHost } from './WidgetDockArea.js';
 import { WidgetChartSettings, type ChartSettingsHost } from './WidgetChartSettings.js';
 import { WidgetDrawingEdit, type DrawingEditHost } from './WidgetDrawingEdit.js';
@@ -258,6 +260,8 @@ export class ChartWidget {
   private readonly legend = new WidgetLegendView(this.legendHost());
   /** The chart's context menus: on the chart, on a drawing, and the clear menu. */
   private readonly menus = new WidgetMenus(this.menusHost());
+  /** The toolbar camera's menu: save, copy, print, PDF. */
+  private readonly pictureMenu = this.makePictureMenu();
   /** Trading by the chart: the account panel, the order ticket, the depth ladder and the bracket bar. */
   private readonly trading = new WidgetTrading(this.tradingHost());
   /** Price alerts: their panel, what they are checked against, and the notices when one fires. */
@@ -295,7 +299,8 @@ export class ChartWidget {
   /**
    * Modals (settings, search, command palette, hotkeys) mount here: it carries
    * the theme tokens to `document.body`, and moves inside the widget while
-   * the widget is fullscreen, where nothing outside it is shown.
+   * the widget is fullscreen, or inside the part of the page round it that
+   * is, where nothing outside it is shown.
    */
   private readonly portal = document.createElement('div');
   private stopKeyboardInset: (() => void) | null = null;
@@ -304,7 +309,11 @@ export class ChartWidget {
   /** The widget's own lists and calendar for its selects and date fields. */
   private stopFormControls: (() => void) | null = null;
   private readonly overlayHost = (): HTMLElement => {
-    const host = document.fullscreenElement === this.root ? this.root : document.body;
+    // Inside what fills the screen when the widget is in it: the widget itself, or a part of the
+    // host's page round it (a panel, a grid of charts). Nothing outside that element is shown, and
+    // on the page's body the dialogs and menus opened unseen.
+    const full = document.fullscreenElement;
+    const host = full instanceof HTMLElement && full.contains(this.root) ? full : document.body;
     if (this.portal.parentElement !== host) host.appendChild(this.portal);
     return this.portal;
   };
@@ -537,7 +546,8 @@ export class ChartWidget {
     // `false` so existing apps don't suddenly start writing to localStorage.
     if (options.persistLayouts) {
       const cfg = options.persistLayouts === true ? {} : options.persistLayouts;
-      this.layouts.layoutKeyPrefix = cfg.keyPrefix ?? 'tcw:layout:';
+      this.layouts.layoutKeyPrefix = cfg.keyPrefix ?? DEFAULT_LAYOUT_KEY_PREFIX;
+      this.layouts.layoutReadPrefix = cfg.readFrom ?? null;
       this.layouts.layoutDebounceMs = cfg.debounceMs ?? 1500;
     }
     // The Chart Settings kept in this browser: opt-in too.
@@ -710,7 +720,7 @@ export class ChartWidget {
         onRemoveTimeframe: (tf) => this.intervals.handleRemoveTimeframe(tf),
         onChartType: (type) => this.handleChartType(type),
         onIndicators: () => this.toggleIndicatorPicker(),
-        onScreenshot: () => this.chart.screenshot(),
+        onScreenshot: (anchor) => this.pictureMenu.toggle(anchor),
         onSettings: () => this.chartSettings.openSettings(),
         onToggleTheme: () => this.handleToggleTheme(),
         onToggleReplay: () => this.toggleReplay(),
@@ -721,6 +731,7 @@ export class ChartWidget {
         onLayouts: options.layouts !== false ? (anchor) => void this.layouts.layoutsUI?.openMenu(anchor) : undefined,
         onBracket: options.trading !== false ? (side) => this.trading.startBracket(side) : undefined,
         onToggleLadder: options.trading !== false && options.depthLadder ? () => this.trading.toggleLadder() : undefined,
+        onToggleInstant: options.trading !== false ? () => this.setInstantOrders(!this.isInstantOrders()) : undefined,
         onOrderTicket: options.trading !== false ? () => this.trading.openOrderTicket() : undefined,
         onCompare: options.adapter && features.compareSymbols !== false ? () => this.comparing.handleAddCompare() : undefined,
         onUndo: () => this.chart.undo(),
@@ -913,8 +924,11 @@ export class ChartWidget {
       // adapter's resolveSymbol answers late): write their prices again.
       this.refreshPriceTexts();
     });
-    // A market set after the bars may name the zone their days start in.
-    this.chart.on('marketChange', () => this.rebuildForZone());
+    // A market set after the bars may name the zone their days start in, and the decimals prices are written with.
+    this.chart.on('marketChange', () => {
+      this.rebuildForZone();
+      this.refreshPriceTexts();
+    });
     this.refreshSymbolTitle();
 
     // Symbol info: the panel, and the market's status in the status bar,
@@ -1479,6 +1493,10 @@ export class ChartWidget {
         onCancelOrder: (id) => this.chart.cancelOrderIntent(id),
         onNewOrder: () => this.trading.openOrderTicket(),
         formatPrice: (p) => this.formatAlertPrice(p),
+        // An order resting off today's price step, and a fill at one, at its own price.
+        formatOrderPrice: (p) => (this.chart.getPriceFormatter?.() || this.chartSetsDecimals() ? this.chart.formatOrderPrice(p) : this.formatAlertPrice(p)),
+        // Another symbol's rows, in its own decimals where its symbol's information has them.
+        pricePrecisionOf: (symbol) => this.symbolInfoOf(symbol)?.pricePrecision,
         formatTime: (ms) => {
           const { date, time } = utcToWallTime(ms, this.displayTimezone());
           return `${date} ${time}`;
@@ -1493,18 +1511,27 @@ export class ChartWidget {
           this.trading.refreshAccount();
         },
       }, this.t));
-      // Sell and Buy under the legend, each with its price: a press opens the ticket on that side.
+      // Sell and Buy under the legend, each with its price: a press opens the ticket on that side,
+      // or with instant orders on, asks for the order itself.
       this.trading.quoteButtons = new WidgetQuoteButtons(this.chartContainer, {
-        onTrade: (side) => this.trading.openOrderTicket(undefined, { side }),
+        onTrade: (side) => this.trading.quoteTrade(side),
         formatPrice: (p) => this.formatAlertPrice(p),
+        onResize: () => this.legend.scheduleLegend(true),
       }, this.t);
+      // As the app last left them: nothing is said, and the app is not told what it asked for.
+      if (options.instantOrders) this.applyInstantOrders(true, false);
       if (this.trading.refreshQuote()) this.legend.scheduleLegend();
+      // The quantity between the buttons starts over with the symbol, and with the market's lot.
+      for (const event of ['symbolChange', 'marketChange'] as const) this.chart.on(event, () => this.trading.refreshQuote());
       // A broker connected, or gone: the buttons come and go with it, and the indicators' rows move.
       this.chart.on('executionChange', () => {
+        // An order the old broker was asked for has no answer to come.
+        this.trading.dropInstantWait();
         this.trading.refreshQuote();
         this.legend.scheduleLegend(true);
       });
       // indicatorUpdate comes once per tick, so open P&L follows the price.
+      this.chart.on('orderPriceBandChange', (event) => this.trading.setOrderPriceBand(event.payload.band));
       for (const event of ['ordersChange', 'positionsChange', 'executionFill', 'executionError', 'accountChange', 'bidAskChange', 'replayState', 'dataUpdate', 'indicatorUpdate'] as const) {
         this.chart.on(event, () => this.trading.refreshAccountSoon());
       }
@@ -1555,14 +1582,20 @@ export class ChartWidget {
         if (id === undefined || asked?.id !== id) return;
         this.ticketOrder = null;
         this.trading.orderTicket?.accepted(id);
-        // A note that stays (an earlier order refused) is not of this order: it gives way.
-        if (this.shownToast === null || this.shownToast === asked.note || this.shownToast === this.heldToast) this.say(asked.text);
+        this.saySent(asked.text, asked.note);
+      });
+      // The same for an instant order from Sell or Buy on the chart: the buttons take a press again.
+      this.chart.on('orderPlaced', (e) => {
+        const sent = this.trading.instantAnswered(e.payload.intent.clientOrderId);
+        if (sent) this.saySent(sent.text, sent.note);
       });
       this.chart.on('executionError', (e) => {
         if (e.payload.command === 'orderPlace') {
           // Refused: in the ticket that asked for it, which stays with what was typed; a note for an order asked for elsewhere.
           const { clientOrderId: id } = e.payload;
           if (id !== undefined && this.ticketOrder?.id === id) this.ticketOrder = null;
+          // An instant order: the buttons take a press again, and it is said below as any order refused.
+          this.trading.instantAnswered(id);
           const reason = refusalReason(e.payload);
           const ticket = this.trading.orderTicket;
           const inTicket = id !== undefined && ticket?.refused(id, reason) === true;
@@ -1844,7 +1877,7 @@ export class ChartWidget {
         if (active && active !== document.body && !this.root.contains(active)) return;
         e.preventDefault();
         this.openSymbolSearch(typedLetter(e)!);
-      } else if (e.altKey && !e.ctrlKey && !e.metaKey && (e.code === 'KeyI' || e.code === 'KeyG' || e.code === 'KeyR')) {
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey && (e.code === 'KeyI' || e.code === 'KeyG' || e.code === 'KeyR' || e.code === 'KeyS')) {
         // By key position: on macOS Alt+G types "©".
         if (isTyping() || !mine) return;
         if (e.code === 'KeyI') {
@@ -1853,10 +1886,15 @@ export class ChartWidget {
           e.preventDefault();
           this.chartSettings.changeSettings({ invertScale: !this.chartSettings.settingsState.invertScale });
         } else if (e.code === 'KeyR') {
-          // Alt+R → the whole series in view, the price scale fitted to it.
+          // Alt+R → the view as the chart opened, the price scale fitted to it.
           if (!keyOn('hotkeys.resetView')) return;
           e.preventDefault();
           this.resetView();
+        } else if (e.code === 'KeyS') {
+          // Alt+S → the chart saved as an image, at once: the camera's menu takes two presses. Not over a dialog.
+          if (e.shiftKey || e.defaultPrevented || inOverlay() || !keyOn('hotkeys.screenshot') || !this.featureState.screenshot) return;
+          e.preventDefault();
+          this.saveChartImage();
         } else if (keyOn('hotkeys.goToDate') && this.featureState.goToDate) {
           // Alt+G → go to date.
           e.preventDefault();
@@ -1873,6 +1911,9 @@ export class ChartWidget {
     document.addEventListener('fullscreenchange', this.onFullscreenChange);
     // A press in the widget's layer (a dialog, a menu) is a press in the widget.
     this.unregisterKeys = registerKeyRoot(this.root, [this.portal]);
+    // And a press anywhere in the widget, its bars as its chart, makes its chart the one in use: the
+    // drawing shortcuts follow the widget pressed, as the widget's own do.
+    for (const el of [this.root, this.portal]) el.addEventListener('pointerdown', () => this.chart.claimKeys(), true);
   }
 
   /** The kept settings, the stream, the watchlist's ticks, the first update and onReady. */
@@ -2491,6 +2532,7 @@ export class ChartWidget {
     if (this.drawingEdit.selectionToolbarFrame !== null) cancelAnimationFrame(this.drawingEdit.selectionToolbarFrame);
     this.menus.chartMenu?.destroy();
     this.legend.legendMenu?.destroy();
+    this.pictureMenu.destroy();
     for (const menu of this.hostMenus) menu.destroy();
     this.hostMenus.clear();
     this.templatePrompt?.destroy();
@@ -2506,6 +2548,7 @@ export class ChartWidget {
     this.trading.ticketPart?.destroy();
     if (this.trading.accountFrame) cancelAnimationFrame(this.trading.accountFrame);
     this.trading.bracketBar?.destroy();
+    this.trading.endInstantOrders();
     this.trading.quoteButtons?.destroy();
     this.alerting.alertNotifier?.destroy();
     this.trading.ladderPart?.destroy();
@@ -2687,6 +2730,8 @@ export class ChartWidget {
       ['dataWindow', () => this.docking.dock?.closePage('dataWindow')],
       ['accountPanel', () => this.trading.toggleAccountPanel(false)],
       ['orderTicket', () => this.trading.orderTicket?.close()],
+      // Not said: the app that switched them off knows; it is told, for the choice it keeps.
+      ['instantOrders', () => this.applyInstantOrders(false, false)],
       ['depthLadder', () => this.docking.dock?.closePage('depthLadder')],
       ['tape', () => this.docking.dock?.closePage('tape')],
       ['goToDate', () => this.goToDate?.close()],
@@ -2783,6 +2828,7 @@ export class ChartWidget {
       case 'hotkeys.commandPalette': return f.commandPalette;
       case 'hotkeys.symbolSearch': return f.symbolSearch;
       case 'hotkeys.goToDate': return f.goToDate;
+      case 'hotkeys.screenshot': return f.screenshot;
       case 'hotkeys.save': return f.layouts && this.layouts.layoutSession !== null;
       case 'hotkeys.help': return f.hotkeySheet;
       case 'intervalTyping': return this.intervals.intervalInput !== null;
@@ -2940,6 +2986,36 @@ export class ChartWidget {
   /** Open or close the account panel (no argument: the other way from now). */
   toggleAccountPanel(open?: boolean): void {
     return this.trading.toggleAccountPanel(open);
+  }
+
+  /**
+   * Instant orders on or off: on, a press on Sell or Buy on the chart asks for an order at the
+   * market, for the quantity in the field between the two buttons; off, it opens the order
+   * ticket. The order is confirmed first unless `confirmOrders` is `false`, and held back as
+   * the ticket's own is: with no live price, in a halt, for a quantity the market does not
+   * take. They stay off under their switch (`features: { instantOrders: false }`).
+   * `onInstantOrdersChange` is told.
+   */
+  setInstantOrders(on: boolean): void {
+    this.applyInstantOrders(on, true);
+  }
+
+  /** Whether instant orders are on (`instantOrders`, `setInstantOrders`, the Trade menu). */
+  isInstantOrders(): boolean {
+    return this.trading.isInstant();
+  }
+
+  /** Turn instant orders on or off; `byHand` says so in a note and tells the app, as a change from the menu or from code does. */
+  private applyInstantOrders(on: boolean, byHand: boolean): void {
+    if (!this.trading.setInstantOrders(on)) return;
+    const now = this.trading.isInstant();
+    // An order being asked about was an instant one: off, there is no such order to confirm.
+    if (!now) this.dropConfirmation('order');
+    this.markOpen('instant', now);
+    // The buttons changed width, not height: nothing under them moves.
+    if (byHand) this.say(this.t(now ? 'instant.on' : 'instant.off'));
+    // Switched off under the app's own switch it is still told: the choice it keeps is no longer so.
+    if (byHand || !now) this.options.onInstantOrdersChange?.(now);
   }
 
   /** The time now in the display zone ("14:05:09") and the zone's offset ("UTC+7"), for the status bar's clock. */
@@ -3305,6 +3381,22 @@ export class ChartWidget {
     return { ...this.chartSettings.getSettings().chartTypeOptions, ...named };
   }
 
+  /**
+   * Save the chart as a PNG named after its symbol and interval, and say so: saved with no word,
+   * a press of the camera seemed to do nothing.
+   */
+  saveChartImage(): void {
+    const name = [this.state.symbol, this.state.timeframe].map(fileNamePart).filter((part) => part !== '').join('-');
+    const url = this.chart.screenshotDataURL();
+    if (!url) {
+      this.say(this.t('toast.imageSaveFailed'), 'error');
+      return;
+    }
+    const file = imageFileName(name, 'png');
+    downloadImage(url, file);
+    this.say(fill(this.t('toast.imageSaved'), { file }));
+  }
+
   /** Copy the chart image to the clipboard, with a toast on success/failure. */
   async copyChartImage(): Promise<void> {
     const ok = await this.chart.copyScreenshot();
@@ -3429,7 +3521,8 @@ export class ChartWidget {
   /** The prices the panels show, written again in the decimals the chart has now. */
   private refreshPriceTexts(): void {
     this.alerting.refreshAlerts();
-    this.trading.refreshAccountSoon();
+    // The account's rows are the same and their prices are written anew; a ticket that is open checks its price by the step there is now.
+    this.trading.rewritePrices();
     if (this.dataWindow?.isOpen()) this.dataWindow.render(this.docking.buildDataWindowModel());
   }
 
@@ -3537,7 +3630,9 @@ export class ChartWidget {
   /** Whether the market or the symbol sets the decimals prices show (the market's win, as on the chart). */
   private chartSetsDecimals(): boolean {
     // `!= null`: a feed's JSON can send null for a field it has none of, and the chart takes that as unset.
-    return this.chart.getMarket?.()?.pricePrecision != null || this.chart.getSymbolInfo?.()?.pricePrecision != null;
+    const info = this.chart.getSymbolInfo?.();
+    // A symbol's price step gives the decimals where it gives no precision.
+    return this.chart.getMarket?.()?.pricePrecision != null || info?.pricePrecision != null || (typeof info?.minTick === 'number' && info.minTick > 0);
   }
 
   /** The user picked a chart type: applied, and undoable. */
@@ -3642,10 +3737,20 @@ export class ChartWidget {
 
   private handleToggleTheme(): void {
     if (!this.featureState.themeToggle) return;
-    const isDark = !this.state.isDark;
-    this.state = { ...this.state, isDark };
+    this.setThemeMode(!this.state.isDark);
+  }
+
+  /**
+   * Dark or light, as the toolbar's own switch does it: each mode keeps the theme the host gave it,
+   * where `setTheme('dark')` puts the look's own dark in its place. A grid's charts follow one another
+   * this way.
+   * @internal
+   */
+  setThemeMode(dark: boolean): void {
+    if (dark === this.state.isDark) return;
+    this.state = { ...this.state, isDark: dark };
     // The mode's theme: the host's own, or the look's. The user's colours stay with each.
-    this.look.set({ dark: isDark, theme: this.themeFor(isDark) });
+    this.look.set({ dark, theme: this.themeFor(dark) });
     this.updateUI();
   }
 
@@ -3692,9 +3797,12 @@ export class ChartWidget {
     return part !== null && part.isLoading() && this.waitingShow.delete(part);
   }
 
-  /** The whole series in view, the price scale fitted to it (the menus' Reset, Alt+R). */
+  /**
+   * The view as the chart opened, the price scale fitted to it (the menus' Reset, Alt+R): the bars
+   * at their opening width at the newest, where showing every bar loaded zoomed out to weeks.
+   */
   private resetView(): void {
-    this.chart.fitContent();
+    this.chart.resetTimeScale();
     this.chartSettings.changeSettings({ autoScale: true });
   }
 
@@ -3707,6 +3815,15 @@ export class ChartWidget {
    * note that was showing when it went (another since then is of the order, and says more).
    */
   private ticketOrder: { id: string; text: string; note: HTMLElement | null } | null = null;
+
+  /**
+   * Say that an order the broker took was sent, unless something was said of it since `note`
+   * showed (a fill, a part dropped), which says more. A note that stays (an earlier order
+   * refused) is not of this order: it gives way.
+   */
+  private saySent(text: string, note: HTMLElement | null): void {
+    if (this.shownToast === null || this.shownToast === note || this.shownToast === this.heldToast) this.say(text);
+  }
 
   /**
    * Show a transient toast inside the widget. It goes by itself: after 3.5 s,
@@ -3764,6 +3881,24 @@ export class ChartWidget {
     return el;
   }
 
+  /**
+   * A toast in the widget stands over the plot, clear of the time axis: at a fixed height from the
+   * widget's foot it sat on the axis wherever the bars under the chart were taller ("Comparing
+   * ETHUSDT" over the times). Unmeasured (the widget not laid out), the stylesheet's height stays.
+   */
+  private liftToast(el: HTMLElement): void {
+    // Over a dialog it is placed on the window, not the widget: its height is the stylesheet's.
+    if (el.classList.contains('tcw-toast-over')) return;
+    const root = this.root.getBoundingClientRect();
+    const chart = this.chartContainer.getBoundingClientRect();
+    const axis = this.chart.getFeatures()?.timeAxis === false ? 0 : TIME_AXIS_HEIGHT;
+    if (chart.height <= axis) return;
+    // And of the bar of a bracket being placed, which stands where the toast would.
+    const bar = this.chartContainer.querySelector<HTMLElement>(':scope > .tcw-bracket-bar:not([hidden])');
+    const barTop = bar && bar.offsetHeight > 0 ? bar.getBoundingClientRect().top : null;
+    el.style.bottom = `${toastBottom(root.bottom, chart.bottom, axis, barTop)}px`;
+  }
+
   /** Put a toast in its place and bring it in: over an open dialog where one is open. */
   private placeToast(el: HTMLElement): void {
     this.shownToast = el;
@@ -3771,6 +3906,7 @@ export class ChartWidget {
     const dialogOpen = (host: HTMLElement) => host.querySelector('.tcw-modal-backdrop:not([hidden])') !== null;
     const host = dialogOpen(this.portal) ? this.portal : this.root;
     el.classList.toggle('tcw-toast-over', host === this.portal || dialogOpen(this.root));
+    if (host === this.root) this.liftToast(el);
     host.appendChild(el);
     // Trigger CSS transition on next frame
     requestAnimationFrame(() => el.classList.add('tcw-toast-in'));
@@ -3827,6 +3963,7 @@ export class ChartWidget {
    */
   private clearFab(el: HTMLElement): void {
     el.style.removeProperty('bottom');
+    if (el.parentElement === this.root) this.liftToast(el);
     const fab = this.root.querySelector<HTMLElement>(':scope > .tcw-body > .tcw-sidebar-fab');
     if (!fab || fab.offsetWidth === 0 || el.parentElement !== this.root) return;
     const above = this.root.getBoundingClientRect().bottom - fab.getBoundingClientRect().top + TOAST_FAB_GAP;
@@ -4252,7 +4389,7 @@ export class ChartWidget {
    * the broker gone, a replay begun, the positions changed under a close or a reverse). Asked
    * again, it says what is so now.
    */
-  private dropConfirmation(about?: 'position'): void {
+  private dropConfirmation(about?: 'position' | 'order'): void {
     if (about && this.confirmAbout !== about) return;
     this.confirmDialog?.close();
   }
@@ -4404,12 +4541,28 @@ export class ChartWidget {
       sayHeld: (...args) => w.sayHeld(...args),
       setHeldAction: (...args) => w.setHeldAction(...args),
       confirm: (...args) => w.confirmTrade(...args),
+      shownNote: () => w.shownToast,
       get priceLimitOrder() { return w.options.priceLimitOrder; },
       get ticketPlace() { return w.options.ticketPlace === 'dialog' ? 'dialog' as const : 'dock' as const; },
       dockShown: () => w.docking.railShown(),
       get state() { return w.state; },
       get t() { return w.t; },
     };
+  }
+
+  /** The toolbar camera's menu, saving, copying, printing and filing the chart through the widget. */
+  private makePictureMenu(): WidgetPictureMenu {
+    const w = this;
+    return new WidgetPictureMenu({
+      get root() { return w.root; },
+      t: (key) => w.t(key),
+      canCopy: () => w.isFeatureOn('copyImage') && canCopyImage(),
+      saveKeys: () => w.keysShown('hotkeys.screenshot', 'Alt+S'),
+      save: () => w.saveChartImage(),
+      copy: () => void w.copyChartImage(),
+      print: () => w.printChart(),
+      pdf: () => void w.saveChartPdf(),
+    });
   }
 
   /** What WidgetMenus reads of the widget and asks of it. */
@@ -4488,6 +4641,7 @@ export class ChartWidget {
       get commandPalettePart() { return w.commandPalettePart; },
       get comparing() { return w.comparing; },
       copyChartImage: (...args) => w.copyChartImage(...args),
+      saveChartImage: (...args) => w.saveChartImage(...args),
       printChart: (...args) => w.printChart(...args),
       saveChartPdf: (...args) => w.saveChartPdf(...args),
       copyShareLink: (...args) => w.layouts.copyShareLink(...args),

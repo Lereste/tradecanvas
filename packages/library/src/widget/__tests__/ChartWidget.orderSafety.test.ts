@@ -39,6 +39,9 @@ class FakeChart {
   getExecutionAdapter(): object | null { return this.broker; }
   getData(): unknown[] { return [{ time: 1, open: 100, high: 100, low: 100, close: 100, volume: 1 }]; }
   getPriceLimits(): null { return null; }
+  /** The band the exchange takes limits in, as the host gave it. */
+  band: { maxBuy?: number; minSell?: number } | null = null;
+  getOrderPriceBand(): { maxBuy?: number; minSell?: number } | null { return this.band; }
   roundPrice(price: number): number { return price; }
   getPriceStep(): number { return 0.01; }
   getDrawings(): unknown[] { return []; }
@@ -122,6 +125,54 @@ describe('ChartWidget: the quantity of an order asked for in one press', () => {
     trading().placeOrderAt('buyLimit', 95);
     trading().placeLadderOrder('buy', 94);
     expect(FakeChart.last.placed.map((order) => order.quantity)).toEqual([1, 1]);
+  });
+});
+
+// An exchange takes a buy limit up to a price and a sell limit down to one, counted from the mark price.
+describe('ChartWidget: the band an exchange takes limits in', () => {
+  const band = () => [...host.querySelectorAll('.tcw-ticket-band .tcw-ticket-limit')].map((cell) => cell.textContent);
+  const move = (next: { maxBuy?: number; minSell?: number } | null) => {
+    FakeChart.last.band = next;
+    FakeChart.last.emit('orderPriceBandChange', { band: next });
+  };
+
+  it('is shown in the ticket and follows the chart’s as it moves', () => {
+    widget = new ChartWidget(host, { symbol: 'AAA', trading: true, confirmOrders: false });
+    FakeChart.last.band = { maxBuy: 105, minSell: 95 };
+    trading().openOrderTicket(99);
+    expect(band()).toEqual(['Max buy 105.00', 'Min sell 95.00']);
+    move({ maxBuy: 106, minSell: 96 });
+    expect(band()).toEqual(['Max buy 106.00', 'Min sell 96.00']);
+    move(null);
+    expect(band()).toEqual([]);
+  });
+
+  it('holds a limit asked for in one press on its own side, and says what the side goes at', () => {
+    widget = new ChartWidget(host, { symbol: 'AAA', trading: true, confirmOrders: false });
+    FakeChart.last.band = { maxBuy: 105, minSell: 95 };
+    trading().placeOrderAt('buyLimit', 106);
+    expect(toasts().at(-1)).toContain('105.00');
+    trading().placeLadderOrder('sell', 94);
+    expect(toasts().at(-1)).toContain('95.00');
+    expect(FakeChart.last.placed).toEqual([]);
+    // A stop's price is where it wakes; the other side of each has no bound; the bound itself is taken.
+    trading().placeOrderAt('buyStop', 106);
+    trading().placeOrderAt('sellLimit', 106);
+    trading().placeOrderAt('buyLimit', 105);
+    trading().placeLadderOrder('buy', 94);
+    expect(FakeChart.last.placed.map((order) => [order.side, order.type, order.price])).toEqual([
+      ['buy', 'stop', 106], ['sell', 'limit', 106], ['buy', 'limit', 105], ['buy', 'limit', 94],
+    ]);
+  });
+
+  it('is asked again when the order is confirmed: it moves with the mark price while the question stands', () => {
+    widget = new ChartWidget(host, { symbol: 'AAA', trading: true });
+    FakeChart.last.band = { maxBuy: 105, minSell: 95 };
+    trading().placeOrderAt('buyLimit', 104);
+    move({ maxBuy: 103, minSell: 93 });
+    host.querySelector<HTMLButtonElement>('.tcw-confirm .tcw-done-btn')!.click();
+    expect(FakeChart.last.placed).toEqual([]);
+    expect(toasts().at(-1)).toContain('103.00');
   });
 });
 
@@ -289,6 +340,22 @@ describe('ChartWidget: an order refused after its ticket was shut', () => {
     fab.getBoundingClientRect = () => rect(400, 444);
     FakeChart.last.emit('resize', {});
     expect(host.querySelector<HTMLElement>('.tcw-toast-held')!.style.bottom).toBe('408px');
+  });
+
+  // At a fixed height from the widget's foot, "Comparing ETHUSDT" sat on the time axis.
+  it('stands a note over the plot, clear of the time axis, however tall the bars under the chart are', () => {
+    const root = host.querySelector<HTMLElement>('.tcw-root')!;
+    const chart = root.querySelector<HTMLElement>('.tcw-chart-container')!;
+    const rect = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 0, width: 0, height: bottom - top, x: 0, y: top, toJSON: () => ({}) });
+    root.getBoundingClientRect = () => rect(0, 800);
+    chart.getBoundingClientRect = () => rect(40, 700);
+    (widget as unknown as { toast(message: string): void }).toast('Comparing ETHUSDT');
+    // 100 px of bars under the chart, the 30 px axis, a 12 px gap.
+    expect(host.querySelector<HTMLElement>('.tcw-toast')!.style.bottom).toBe('142px');
+    // With no time axis, only the gap over the plot's foot.
+    (widget.getChart() as unknown as { getFeatures: () => { timeAxis: boolean } }).getFeatures = () => ({ timeAxis: false });
+    (widget as unknown as { toast(message: string): void }).toast('Comparing SOLUSDT');
+    expect([...host.querySelectorAll<HTMLElement>('.tcw-toast')].at(-1)!.style.bottom).toBe('112px');
   });
 
   it('is told again as a polite note, not an alert, when it comes back after another', () => {

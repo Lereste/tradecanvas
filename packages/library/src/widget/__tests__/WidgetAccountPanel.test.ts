@@ -360,11 +360,42 @@ describe('WidgetAccountPanel: an account against its margin', () => {
     expect(totals()[3]).toBe('Margin level: 87,4%');
   });
 
+  // A market's step grew: an order resting at 30.125 read 30.13, a price it is not at.
+  it('writes an order’s and a fill’s price as the chart writes an order’s, and a position’s as it writes any price', () => {
+    panel.destroy();
+    panel = new WidgetAccountPanel(host, { ...(callbacks as unknown as AccountPanelCallbacks), formatOrderPrice: (price) => `=${price}` });
+    panel.update({
+      ...current,
+      orders: [{ id: 'o1', side: 'buy', type: 'limit', price: 30.125, quantity: 1 }],
+      fills: [{ orderId: 'a', side: 'buy', price: 30.125, quantity: 1, time: 1, reason: 'order' }],
+      log: [{ time: 1, kind: 'filled' as const, orderId: 'a', side: 'buy' as const, quantity: 1, price: 30.125, reason: 'order' as const }],
+    });
+    panel.openPanel();
+    expect(cells()[0]).toContain('100.00');
+    tab(/Orders/).click();
+    expect(cells()[0]).toContain('=30.125');
+    tab(/History/).click();
+    expect(cells()[0]).toContain('=30.125');
+    tab(/Log/).click();
+    expect(cells()[0]).toContain('=30.125');
+  });
+
   it('names a fill that closed a position out', () => {
     panel.openPanel();
     panel.update({ ...current, fills: [...current.fills, { orderId: 'c', side: 'sell', price: 84, quantity: 50, time: 3, reason: 'liquidation', pnl: -800 }] });
     tab(/History/).click();
     expect(cells()[0][4]).toBe('Liquidation');
+  });
+
+  // A split's two records read "Order": two trades the trader never made.
+  it('names a fill the exchange made to restate a position, in the history and in the log', () => {
+    panel.openPanel();
+    const log = [{ time: 3, kind: 'filled' as const, orderId: 'c', side: 'sell' as const, quantity: 2, price: 50, reason: 'adjustment' as const }];
+    panel.update({ ...current, fills: [...current.fills, { orderId: 'c', side: 'sell', price: 50, quantity: 2, time: 3, reason: 'adjustment' }], log });
+    tab(/History/).click();
+    expect(cells()[0][4]).toBe('Adjustment');
+    tab(/Log/).click();
+    expect(cells()[0].at(-1)).toBe('Adjustment');
   });
 });
 
@@ -523,6 +554,59 @@ describe('WidgetAccountPanel: an account of more than the symbol shown', () => {
     // None of its own: the chart's market's.
     panel.update({ ...current, multiplier: 10, positions: [current.positions[0]] });
     expect(cells()[0][6]).toBe('+60.00 · +3.00%');
+  });
+});
+
+// A coin's 0.00000382 on a chart of BTCUSDT, whose prices have two decimals, read 0.00.
+describe('WidgetAccountPanel: another symbol’s prices in its own decimals', () => {
+  const PEPE = 'BINANCE:PEPEUSDT';
+  const long = { id: 'p9', side: 'buy', entryPrice: 0.00000382, quantity: 1e6, stopLoss: 0.0000035, markPrice: 0.00000391, symbol: PEPE } as const;
+  const order = { id: 'o9', side: 'sell', type: 'limit', price: 0.0000045, quantity: 1e6, symbol: PEPE } as const;
+
+  beforeEach(() => {
+    if (!panel.isOpen()) panel.toggle();
+  });
+
+  it('writes a position, an order, a fill and the log of another symbol in the decimals its prices have', () => {
+    panel.update({
+      ...current, symbol: 'BTCUSDT', price: 60000, positions: [long], orders: [order],
+      fills: [{ orderId: 'o8', side: 'buy', price: 0.00000382, quantity: 1e6, time: 1, reason: 'order', symbol: PEPE }],
+      log: [{ time: 1, kind: 'placed', orderId: 'o9', side: 'sell', quantity: 1e6, price: 0.0000045 }],
+    });
+    expect(cells()[0].slice(3, 6)).toEqual(['0.00000382', '0.00000391', '0.00000350']);
+    tab(/Orders/).click();
+    expect(cells()[0][4]).toBe('0.00000450');
+    tab(/History/).click();
+    expect(cells()[0][4]).toBe('0.00000382');
+    tab(/Log/).click();
+    expect(cells()[0][4]).toBe('0.00000450');
+  });
+
+  it('takes the symbol’s own decimals where its information has them, and keeps the chart’s format for the chart’s rows', () => {
+    panel.destroy();
+    panel = new WidgetAccountPanel(host, { ...(callbacks as unknown as AccountPanelCallbacks), pricePrecisionOf: (s) => (s === PEPE ? 9 : undefined) });
+    panel.openPanel();
+    panel.update({ ...current, symbol: 'BTCUSDT', price: 60000, positions: [long, { id: 'p1', side: 'buy', entryPrice: 60000, quantity: 1 }], orders: [], fills: [] });
+    expect(cells().map((row) => row[3])).toEqual(['0.000003820', '60000.00']);
+  });
+
+  it('writes the log of an order gone in its symbol’s decimals, and finds a symbol’s information by its ticker', () => {
+    panel.update({ ...current, symbol: 'BTCUSDT', price: 60000, positions: [], orders: [order], fills: [] });
+    // Cancelled: the order is gone from the rows, its log stays.
+    panel.update({ ...current, symbol: 'BTCUSDT', price: 60000, positions: [long], orders: [], fills: [], log: [{ time: 1, kind: 'cancelled', orderId: 'o9', price: 0.0000045 }] });
+    tab(/Log/).click();
+    expect(cells()[0][4]).toBe('0.00000450');
+    panel.destroy();
+    panel = new WidgetAccountPanel(host, { ...(callbacks as unknown as AccountPanelCallbacks), pricePrecisionOf: (s) => (s === 'PEPEUSDT' ? 9 : undefined) });
+    panel.openPanel();
+    panel.update({ ...current, symbol: 'BTCUSDT', price: 60000, positions: [long], orders: [], fills: [] });
+    expect(cells()[0][3]).toBe('0.000003820');
+  });
+
+  it('never narrows a symbol’s column as its price ticks', () => {
+    panel.update({ ...current, symbol: 'BTCUSDT', price: 60000, positions: [{ ...long, markPrice: 0.00000391 }], orders: [], fills: [] });
+    panel.update({ ...current, symbol: 'BTCUSDT', price: 60000, positions: [{ ...long, entryPrice: 0.0000038, stopLoss: undefined, markPrice: 0.0000039 }], orders: [], fills: [] });
+    expect(cells()[0][4]).toBe('0.00000390');
   });
 });
 

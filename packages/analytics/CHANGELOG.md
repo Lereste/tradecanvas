@@ -1,5 +1,25 @@
 # @tradecanvas/analytics
 
+## 3.18.0
+
+### Patch Changes
+
+- @tradecanvas/commons@3.18.0
+
+## 3.17.1
+
+### Patch Changes
+
+- @tradecanvas/commons@3.17.1
+
+## 3.17.0
+
+### Patch Changes
+
+- Updated dependencies [67d1e25]
+- Updated dependencies [91f0e58]
+  - @tradecanvas/commons@3.17.0
+
 ## 3.16.0
 
 ### Patch Changes

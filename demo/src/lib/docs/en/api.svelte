@@ -22,7 +22,7 @@
 <table>
   <thead><tr><th>Method</th><th>Purpose</th></tr></thead>
   <tbody>
-    <tr><td><code>setData(data)</code></td><td>Replace the entire series. Bars out of order are put in time order, one per time: of two at a time, the one given last.</td></tr>
+    <tr><td><code>setData(data)</code></td><td>Replace the entire series. Bars out of order are put in time order, one per time: of two at a time, the one given last. A bar the chart cannot take is left out, and the console says how many were: one whose <code>time</code> or prices are not numbers (a price as text, <code>"101.5"</code>, is not read as a number: convert it), with a price below zero or a <code>high</code> under its <code>low</code>.</td></tr>
     <tr><td><code>appendBar(bar)</code></td><td>Append a new bar; auto-scroll if enabled.</td></tr>
     <tr><td><code>appendBars(bars)</code></td><td>Batch append; recalculates indicators once.</td></tr>
     <tr><td><code>updateLastBar(bar)</code></td><td>Mutate the current forming bar.</td></tr>
@@ -132,7 +132,8 @@ chart.getEffectiveTimeZone()           // the zone it stands for: 'Asia/Ho_Chi_M
 <pre><code>{`chart.setAutoScale(false)  // hold the price range on screen (a new series is fitted once)
 chart.setLogScale(true)    // switch to logarithmic price scale
 chart.setInvertScale(true) // upside down (Alt+I in the widget)
-chart.fitContent()         // zoom out to all data (Alt+R in the widget, with auto scale)
+chart.resetTimeScale()     // back to the view the chart opened on (Alt+R in the widget, with auto scale)
+chart.fitContent()         // zoom out to all data
 chart.scrollToEnd()
 chart.setVisibleRangePreset('3M')       // 1D 5D 1M 3M 6M YTD 1Y 5Y All
 chart.setMinBarUnit(0.05)               // narrower bars, so 'All' fits a long series (0.25 by default)
@@ -422,6 +423,9 @@ const slide = await chart.screenshotBlob({ width: 1920, height: 1080 })   // lai
   margins. Both draw the chart again for paper, in the light theme and
   at twice the pixels unless you say otherwise. <code>chartsToPdf</code> makes one PDF of several charts, a
   page each: the price chart, the <a href={href('/docs/finance')}>finance charts</a>, or a canvas of your own.
+  In ChartWidget the toolbar's camera opens a menu of these (save, copy, print, PDF), and
+  <strong>Alt+S</strong> saves the picture at once, named after the symbol and interval
+  (<code>BTCUSDT-5m.png</code>); the key's switch is <code>hotkeys.screenshot</code>.
 </p>
 <pre><code>{`import { chartsToPdf } from '@tradecanvas/chart'
 
@@ -1095,6 +1099,13 @@ stop()`}</code></pre>
 // Reset a single symbol's layout
 widget.clearSavedLayout('BTCUSDT')`}</code></pre>
 <p>
+  Two widgets on a page that share a prefix write over each other's layout of a symbol: give each a
+  <code>keyPrefix</code> of its own. A <code>ChartWidgetGrid</code> does it for its charts (the first keeps
+  the prefix you gave, the others add their place: <code>tcw:layout:1:</code>…). To move a widget to
+  another prefix without losing what the browser already holds, name the old one in <code>readFrom</code>:
+  a symbol with nothing under the new prefix is read from there, and nothing is written there.
+</p>
+<p>
   Layouts flush on symbol switch and on widget destroy so nothing is lost
   when the user navigates away. Of the Chart Settings they hold
   only a chart type's own; <code>persistSettings</code> keeps the others.
@@ -1398,7 +1409,7 @@ chart.addAlert(70, 'crossingUp', 'RSI overbought', \`\${ema}:rsi\`, 'RSI')`}</co
 })`}</code></pre>
 
 <h3>Feature switches</h3>
-<p>139 switches, every one on until turned off: a name without a dot is a whole capability, off wherever it shows; a dotted name is one place. They change while the widget runs. All of them, and the older options they stand for, are in <a href={href('/docs/customization')}>Customization</a>.</p>
+<p>141 switches, every one on until turned off: a name without a dot is a whole capability, off wherever it shows; a dotted name is one place. They change while the widget runs. All of them, and the older options they stand for, are in <a href={href('/docs/customization')}>Customization</a>.</p>
 <pre><code>{`new ChartWidget(host, { features: { 'toolbar.replay': false, 'sidebar.patterns': false, hotkeys: false } })   // one button, a section of drawing tools, every key
 
 widget.setFeatures({ sidebar: false, statusBar: false })

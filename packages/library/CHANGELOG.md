@@ -1,5 +1,90 @@
 # @tradecanvas/chart
 
+## 3.18.0
+
+### Minor Changes
+
+- ea96efe: Instant orders from Sell and Buy on the chart.
+
+  With instant orders on, a quantity field takes the spread's place between the widget's Sell and Buy buttons, and a press on either asks for an order at the market for that quantity, where it otherwise opens the order ticket. The buttons are filled while they do.
+
+  - Off until asked for: `instantOrders: true` starts with them on, the trader turns them on and off in the toolbar's Trade menu, and `widget.setInstantOrders(on)` and `widget.isInstantOrders()` do from code.
+  - Confirmed first, like any trade one press would make: it takes `confirmOrders: false` as well for one press to send the order.
+  - Held back as the ticket's market order is, with a note that says why: with no live price, while trading is halted, without a quantity or off the market's lot, and where the broker's rules take no order at the market. Under those rules the order goes by the exchange's name (`exchangeType`).
+  - The quantity starts on the market's lot (else 1), moves by it, and starts over with the symbol.
+  - After an order goes, the buttons take no press until the broker answers it and for half a second at least, so a double press is one order. With no answer in ten seconds they take a press again and say to check the orders first.
+  - The widget does not keep the choice between visits: `onInstantOrdersChange` tells the app when it changes.
+  - A new switch, `instantOrders`, takes the entry out of the Trade menu and keeps them off.
+
+  `@tradecanvas/mcp`: the catalog knows the `instantOrders` option and switch and `onInstantOrdersChange`.
+
+- 148fecb: A review of `ChartWidget` and `ChartWidgetGrid`, and what it fixed.
+
+  - Enter places a bracket only on the chart in use: not from a text field elsewhere on the page, not on two charts at once, and not from the bracket bar's Cancel or its − and + buttons, where it sent the order.
+  - In a grid with **Drawings** synced, a chart that joins a symbol another chart shows (added by a larger layout, by a change of symbol, or reading a layout kept for the symbol) keeps both charts' drawings. The first drawing made after it wiped the other chart's.
+  - A grid's shortcuts go to its active chart after a press on the grid's own bar, before any chart was pressed, and in a chart added by a larger layout. The drawing shortcuts (undo, delete, copy, paste) follow the chart whose toolbar or menu was pressed, not the one whose plot was pressed last.
+  - Charts a grid adds later open in the theme it was given, and a switch between dark and light on one chart keeps the others' own `Theme`.
+  - A grid opening a saved layout of fewer charts no longer keeps the charts the previous layout had beyond them.
+  - A grid's **Time** sync led by a Renko, Kagi or other chart that draws bars of its own sends the times on screen.
+  - With `persistLayouts`, each chart of a grid keeps a symbol's indicators and drawings under a prefix of its own (`tcw:layout:1:`…): two charts on one symbol wrote over each other's. The first chart keeps the prefix given, and the others read it until they have kept something. New `persistLayouts.readFrom` does the same for a widget moved to another `keyPrefix`.
+  - A grid taken off the page gives no picture (`toCanvas`, `screenshotDataURL`, `print`, `toPdf` return null or false) where it threw.
+  - A menu as tall as the room beside its button no longer passes the window's edge by its padding and border.
+  - The drawing toolbar's colour, width and style choices open inside the chart: above the toolbar when there is no room under it, and moved in from the right edge. In a narrow chart or a grid's cell they were cut.
+  - A toast stands above the bar of a bracket being placed, where it was behind it, and the docked watchlist's column names stay under the page's header when the list is scrolled.
+  - With a part of the host's page round the widget in fullscreen (a panel, a grid of charts), the widget's dialogs and menus open inside it; they opened on the page's body, unseen. A grid saving an unnamed layout with Ctrl+S while one of its charts is fullscreen leaves the fullscreen before it asks for the name.
+  - A symbol or an interval picked on one chart while a grid opens a layout reaches the charts linked to it once the layout has opened; it stayed on that chart.
+  - An interval being typed shows over the dock's sheet in a narrow widget, and a tool group's list opens over the drawing style panel; each was cut off by the other.
+  - A tooltip shows over a dialog or a menu its control is in.
+  - The keyboard's focus ring is whole on the account panel's tabs, the watchlist's sort buttons, the Buy and Sell quote buttons, the symbol search's kind tabs on a phone, and the first row of the indicators dialog, which also no longer scrolls under its heading.
+
+  `@tradecanvas/mcp`: the catalog knows `persistLayouts.readFrom`.
+
+  - Less work as the crosshair is followed: the Sell and Buy buttons on the chart no longer lay the page out again at each frame of the legend, and the Data Window keeps its rows and writes only the figures that changed.
+
+### Patch Changes
+
+- 93f6b7b: A bar whose prices are not numbers is no bar. Prices given as text (`"101.5"`, as a feed's JSON often has them) or as `null` passed for prices: the bars loaded, and no chart type drew them, a plot with no bars and no price axis. They are left out now by every write (`setData`, `appendBar`, `updateBar`…), like a bar with a price that is `NaN`. When `setData` leaves bars out it says so in the console: how many of how many, and what a bar needs. Convert a feed's text to numbers before giving the bars.
+- a3fe13e: In a `ChartWidgetGrid` of several charts, the ring round the active chart shows on all four sides. It was drawn under that chart's own toolbar, which hid its top side and the start of the two beside it.
+- e97537a: A number between a − and a + is one field in every look. In Modern, Print, Studio, Terminal, Capsule and Desk the figure of a stepper (the order ticket's quantity and prices, the bracket bar's quantity, the quantity between Sell and Buy) kept an edge, a corner and a focus line of its own inside the stepper's: a box in a box. It has the stepper's alone now, as in Graphite.
+
+  With `ui.intervals: 'segmented'` (Studio, Capsule) the interval buttons take a finger's press on a tablet: 32 px of each, where they had the 26 px they are drawn at.
+
+- Updated dependencies [148fecb]
+  - @tradecanvas/core@3.18.0
+  - @tradecanvas/commons@3.18.0
+
+## 3.17.1
+
+### Patch Changes
+
+- Updated dependencies [297fd5d]
+  - @tradecanvas/core@3.17.1
+  - @tradecanvas/commons@3.17.1
+
+## 3.17.0
+
+### Minor Changes
+
+- 67d1e25: A compare is changed from the legend: a compare line's row has a settings button with a menu to show it another way and to draw its line in another colour, and a compare that is an indicator offers the other ways in its more menu. `chart.setCompareColor(id, color)` redraws a compare line in another colour, told as `compareChange` with `change: 'color'`. Where the compare lines at their prices go is the widget setting `compareScale`, in the Settings and kept with the others. Compares are named alike in the legend: a symbol on its own scale or pane by its ticker, its price in a percent compare's decimals; a spread and a ratio by what they take from what ("BTCUSDT − ETHUSDT", "BTCUSDT / ETHUSDT"); a correlation of returns as the compare dialog names it.
+
+  A legend name too long for its row ends in an ellipsis before the row's buttons.
+
+- 91f0e58: The left price scale is dragged and right-clicked on its own. While it reads lines of its own (compare lines, overlays on it), a drag on it stretches it and leaves the price scale as it is, where it did nothing; a double-click on it, or the new `chart.resetLeftPriceScale()`, fits it again. The stretch stays while its lines scroll off screen and back; other lines on it start as fit. A right-click there gives `chartContextMenu` the area `'priceAxis'` with `side: 'left'` and no price, and `ChartWidget` opens the left scale's own menu: its reset, where the compare lines go (by their prices, all on the left scale or all on the price scale, offered on the price axis's menu too) and the settings. The left scale's labels give way to its tags, as the price scale's do, and a compare added on a scale of its own is tagged there as a compare line is, with the indicators' value tags off. On a percent or indexed scale the last price's tag reads as the scale does, not in price. In core, `AxisScaleCallback` and the axis double-click are given where the drag or click was, `IndicatorEngine.getLatestOverlayValues` takes `otherSymbolsOnly`, and `AxisStrips.left.scales` is true when the strip scales its own range.
+- a59a6a6: The watchlist and the symbol sheets read better. A watchlist name with no room for its quote drops the quote whole, and so does every row of that quote ("DOGE" where it showed "DOGE/US…"); sorted rows move at most four times a second; a price with no decimals of its own is written in its feed's decimals, two at the least (60.21 where it showed 60.2100), and its column stays as wide as the widest price it has shown, so the columns no longer jump as prices tick; the Chg% column's name sorts the rows by their change. The watchlist's + opens a dialog titled "Add symbol" that ticks the symbols already in the list, where it said "Symbol search" and ticked the chart's symbol. On a phone the kinds' tabs of the symbol search and the compare dialog have a row of their own, where the exchanges' list covered the last ones. On the dark look a coin's logo sits on a light disc, where a logo drawn dark (XRP, NEAR, APT) faded into the row.
+
+### Patch Changes
+
+- 00b674f: The account panel writes another symbol's prices in that symbol's decimals: its own (`pricePrecision`) where the symbol's information has them, else as many as its prices have, where the chart's decimals wrote a coin's 0.00000382 as 0.00 on a BTCUSDT chart. Positions, orders, fills and the log alike. ChartWidget saves the chart as an image at once with Alt+S (switch `hotkeys.screenshot`), written beside Save image in the camera's menu, in the command palette and on the shortcut sheet.
+- 97e3e93: Reset chart view (Alt+R) goes back to the view the chart opened on, the newest bars at the opening width, where it zoomed out to every bar loaded; `chart.resetTimeScale()` does it on a `Chart`, and `Viewport.getOpeningSlot()` gives that width. On a plot under 480 px the order book's lane takes a fifth, and with the book on, the volume profile and the book together take at most a third, so the newest candles stay in view on a phone. No axis label shows half covered: the crosshair's, a drawing's and the time zone's tags clear the time labels under them, a pane's scale writes no label over its border, and the widget's notes stand clear of the time axis. The toolbar's camera opens a menu (save, copy, print, PDF), names the image after the symbol and interval and says it was saved. The replay's status dot is a play mark.
+- fb70fe5: The widget's money (the order ticket's value, risk, reward and what the account has free, and the account panel's figures) is written in no more decimals than its currency has. The order's value, risk and reward take the market's currency (`setMarket`), else the account's; what the account has free and the account panel's figures take the account's, whatever the chart shows. A HOSE order read "2,640,000.00" where dong have no cents; it reads "2,640,000", as it did with prices written in dong. The order's money in a currency with cents keeps the price step's decimals, two at most; the account's money in a named currency takes that currency's, so a USD account reads "500.00" where an integer price step wrote "500".
+- 33fc261: A replay shows "Replay" in the status bar with its own dot, not the live one. A toolbar switch that is on is filled as the sidebar's tool that is on. The watchlist's lists menu closes on Escape and on a press outside it, the + beside it included. The indicators' count sits on the Indicators button's icon and moves no button. The symbol search reads the quote of a pair written with a mark (`ETH/USD`, `XBT-USD`).
+- 84286aa: The symbol search lists your symbols that match as you type while a feed's search runs, shows a turning ring while it does, and puts the symbols on the chart's exchange that start with what was typed first, those quoted as the chart's symbol before the rest, so Enter keeps the chart on its exchange and its quote. A bar of the last symbol's stream no longer ends the loading state of a slow switch. A control that a closed dialog left focus or the pointer on shows no tooltip until the pointer moves on.
+- Updated dependencies [97e3e93]
+- Updated dependencies [67d1e25]
+- Updated dependencies [91f0e58]
+  - @tradecanvas/core@3.17.0
+  - @tradecanvas/commons@3.17.0
+
 ## 3.16.0
 
 ### Minor Changes

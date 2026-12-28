@@ -477,6 +477,12 @@
   -webkit-appearance: none;
 }
 
+/* The watchlist's column names stay under the page's header as the rows scroll: held at the page's
+   top, as in the floating panel, they were behind it. */
+.tcw-dock-page .tcw-watchlist-columns {
+  top: calc(var(--tcw-dock-head-h) + var(--tcw-dock-head-rule));
+}
+
 /* Under the header and staying there: the columns' names, and how the rows split between buyers and sellers. */
 .tcw-tape-top {
   position: sticky;
@@ -694,4 +700,19 @@
   position: sticky;
   bottom: 0;
   background: var(--tcw-bg-surface);
+}
+/*
+ * Why Place is off stays in sight over the foot: under a form longer than its page it was beneath
+ * the foot, a scroll away, and the button read as broken. Its place is the foot's height: the
+ * buttons', the foot's padding above and below, and its rule. Wider than a phone, where the
+ * ticket is a sheet and its foot is padded for the screen's own edge.
+ */
+@media (min-width: 641px) {
+  .tcw-ticket-docked > .tcw-ticket-problems:not(:empty) {
+    position: sticky;
+    bottom: calc(var(--tcw-ticket-foot-btn-h) + 2 * var(--tcw-space-5) + 1px);
+    z-index: 1;
+    padding-top: var(--tcw-space-2);
+    background: var(--tcw-bg-surface);
+  }
 }

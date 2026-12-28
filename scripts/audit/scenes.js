@@ -42,6 +42,9 @@ const loaded = (chart) => new Promise((resolve) => {
 });
 
 /** A widget whose feed stops once its bars are in, so nothing moves while it is looked at. */
+/** A coin's logo drawn dark on nothing (an X), as XRP's is. */
+const DARK_GLYPH_LOGO = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15" stroke="#23292f" stroke-width="2.4" stroke-linecap="round"/></svg>')}`;
+
 async function widget(options = {}) {
   const symbol = options.symbol ?? 'BTCUSDT';
   const w = new ChartWidget(host, { symbol, timeframe: '5m', theme, ui, locale, adapter: market(symbol), historyLimit: HISTORY, ...options });
@@ -90,7 +93,8 @@ async function bookScene() {
     const vp = s.chart.viewport.getState();
     const unit = vp.barWidth + vp.barSpacing;
     const newest = (bars.length - 1) * unit - vp.offset + vp.chartRect.x + vp.barWidth;
-    const lane = vp.chartRect.x + vp.chartRect.width - (s.chart.getDepthOverlay().maxWidth ?? 100);
+    // The lane as the chart draws it: narrower on a phone's plot.
+    const lane = vp.chartRect.x + vp.chartRect.width - s.chart.depthLayer.laneWidth(vp);
     return newest < lane ? [] : [`the newest bar (right edge ${Math.round(newest)}) is under the book's lane (from ${Math.round(lane)})`];
   };
   return { ...s, bars, pointAt, checks };
@@ -139,6 +143,21 @@ const SCENES = {
   },
 
   /**
+   * Instant orders on: Sell and Buy filled, the quantity a press sends between them, a position
+   * under them and two indicators' rows below. The − and + take a pointer's press, and a finger's.
+   */
+  async instantOrders() {
+    const s = await widget({ trading: true, instantOrders: true });
+    const last = lastClose(s.chart);
+    const broker = new PaperExecutionAdapter({ markPrice: last });
+    s.chart.connectExecution(broker);
+    await broker.placeOrder({ side: 'buy', type: 'market', price: last, quantity: 2 });
+    s.chart.setBidAsk({ bid: last * 0.9998, ask: last * 1.0003 });
+    for (const id of ['sma', 'ema']) s.chart.addIndicator(id);
+    return s;
+  },
+
+  /**
    * Orders in each state a broker gives, the account panel open on them: one sent, one working,
    * a triggered stop-limit, and one refused with a long reason. The refused and the sent are faint.
    */
@@ -156,6 +175,48 @@ const SCENES = {
     for (let i = 0; i < 50 && !document.querySelector('.tcw-account-tab'); i++) await new Promise((done) => setTimeout(done, 20));
     [...document.querySelectorAll('.tcw-account-tab')].find((tab) => /Orders/.test(tab.textContent ?? ''))?.click();
     return s;
+  },
+
+  /**
+   * A price step that grew while the chart ran: the symbol gave a step of a
+   * hundredth and no precision, two orders were placed on it, and the step is
+   * a tenth now. The scale writes one decimal; the orders rest where they
+   * were, and their tags and their rows write them whole.
+   */
+  async priceStepChange() {
+    const s = await widget({ trading: true });
+    const symbol = s.chart.getSymbol();
+    const last = lastClose(s.chart);
+    const onHundredths = (price) => Math.floor(price) + 0.37;
+    s.chart.setSymbolInfo({ symbol, minTick: 0.01 });
+    const orders = [
+      { id: 'buy', side: 'buy', type: 'limit', price: onHundredths(last * 0.997), quantity: 1 },
+      { id: 'sell', side: 'sell', type: 'limit', price: onHundredths(last * 1.003), quantity: 2 },
+    ];
+    s.chart.setOrders(orders);
+    const before = s.chart.formatPrice(orders[0].price);
+    s.chart.setSymbolInfo({ symbol, minTick: 0.1 });
+    s.widget.toggleAccountPanel(true);
+    // Its code loads when first opened: wait for the panel, then show its orders (the second tab, in any language).
+    for (let i = 0; i < 50 && !document.querySelector('.tcw-account-tab'); i++) await new Promise((done) => setTimeout(done, 20));
+    host.querySelectorAll('.tcw-account-tab')[1]?.click();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const checks = () => {
+      const problems = [];
+      const decimals = (text) => (text.split('.')[1] ?? '').length;
+      if (decimals(before) !== 2) problems.push(`a step of a hundredth with no precision wrote ${before}`);
+      if (decimals(s.chart.formatPrice(last)) !== 1) problems.push(`the scale writes ${s.chart.formatPrice(last)} on a step of a tenth`);
+      if (s.chart.getPriceStep() !== 0.1) problems.push(`the step is ${s.chart.getPriceStep()}`);
+      const cells = [...host.querySelectorAll('tbody td')].map((cell) => cell.textContent);
+      for (const order of orders) {
+        if (s.chart.getOrders().find((kept) => kept.id === order.id)?.price !== order.price) problems.push(`the ${order.id} order moved off its price`);
+        const whole = s.chart.formatOrderPrice(order.price);
+        if (decimals(whole) !== 2) problems.push(`the ${order.id} order at ${order.price} is written ${whole}`);
+        if (!cells.includes(whole)) problems.push(`the account panel does not write the ${order.id} order at ${whole}`);
+      }
+      return problems;
+    };
+    return { ...s, checks };
   },
 
   /**
@@ -248,6 +309,42 @@ const SCENES = {
       return problems;
     };
     return { grid, chart: charts[0], charts, checks };
+  },
+
+  /** The toolbar camera's menu open (under "more" where the camera is folded): save, copy, print, PDF, on the screen. */
+  async pictureMenu() {
+    const s = await widget();
+    document.querySelector('.tcw-toolbar [data-tcw-part~="toolbar.screenshot"]').click();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const checks = () => {
+      const menu = document.querySelector('.tcw-context-menu:not([hidden])');
+      if (!menu) return ['the camera menu did not open'];
+      const problems = [];
+      const entries = [...menu.querySelectorAll('[role=menuitem]')];
+      if (entries.length < 3) problems.push(`the camera menu has ${entries.length} entries`);
+      if (entries.some((entry) => !entry.querySelector('svg'))) problems.push('an entry of the camera menu has no icon');
+      const box = menu.getBoundingClientRect();
+      if (box.left < 0 || box.top < 0 || box.right > window.innerWidth + 1 || box.bottom > window.innerHeight + 1) problems.push('the camera menu runs off the screen');
+      return problems;
+    };
+    return { ...s, checks };
+  },
+
+  /** The chart saved as an image: the note says so, over the plot and clear of the time axis. */
+  async imageSaved() {
+    const s = await widget();
+    // No file is written: the save is the link's click.
+    HTMLAnchorElement.prototype.click = () => {};
+    s.widget.saveChartImage();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const checks = () => {
+      const toast = document.querySelector('.tcw-toast');
+      if (!toast) return ['no note said the image was saved'];
+      const axisTop = document.querySelector('.tcw-chart-container').getBoundingClientRect().bottom - 30;
+      const box = toast.getBoundingClientRect();
+      return box.bottom > axisTop ? [`the note reaches ${Math.round(box.bottom - axisTop)} px into the time axis`] : [];
+    };
+    return { ...s, checks };
   },
 
   /** A replay paused part of the way, its bar showing; the status bar says "Replay", not "Live". */
@@ -379,6 +476,32 @@ const SCENES = {
     s.chart.addCompareSymbol('ETH', 'ETHUSDT', other, '#f59e0b');
     s.chart.addCompareSymbol('BTC2', 'BTCUSDT.P', venue, '#38bdf8');
     return s;
+  },
+
+  /**
+   * A compare line at its prices on a chart scrolled back into its history:
+   * the line runs on past the plot's right edge, under the price axis, and
+   * its name ends inside the plot, where the axis cut its last letters.
+   */
+  async compareNameAtEdge() {
+    const s = await widget();
+    const bars = s.chart.getData();
+    const other = bars.map((b) => ({ ...b, open: b.open / 20, high: b.high / 20, low: b.low / 20, close: (b.close / 20) * (1 + Math.sin(b.time / 3e6) * 0.01) }));
+    s.chart.addCompareSymbol('ETH', 'ETHUSDT', other, '#f59e0b');
+    const vp = s.chart.viewport;
+    const { barWidth, barSpacing } = vp.getState();
+    vp.scrollBy(-40 * (barWidth + barSpacing));
+    s.chart.updateViewportAndRender?.();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const checks = () => {
+      const state = vp.getState();
+      const unit = state.barWidth + state.barSpacing;
+      const lastX = state.visibleRange.to * unit - state.offset + state.chartRect.x + state.barWidth / 2;
+      const right = state.chartRect.x + state.chartRect.width;
+      // The state this scene is for: the line's last point past the plot's edge.
+      return lastX > right ? [] : [`the compare line ends at x ${Math.round(lastX)}, inside the plot (to ${Math.round(right)}): the scene missed its state`];
+    };
+    return { ...s, checks };
   },
 
   /**
@@ -741,6 +864,68 @@ const SCENES = {
     return s;
   },
 
+  /**
+   * The watchlist with quotes the host pushes, sorted by its change: long pairs in a narrow panel
+   * (a name drops its quote whole, never "DOGE/US…"), prices written in their feed's decimals, and
+   * columns that stay put when a price ticks shorter.
+   */
+  async watchlistQuotes() {
+    const symbols = ['DOGEUSDT', 'XRPUSDT', 'BTCUSDT', 'NEARUSDT', '1000SHIBUSDT', 'AAPL'];
+    const s = await widget({ symbols, watchlist: { quotes: false } });
+    s.widget.openPanel('watchlist');
+    const quotes = [
+      { symbol: 'DOGEUSDT', last: 0.1632, prevClose: 0.1601 },
+      { symbol: 'XRPUSDT', last: 2.1873, prevClose: 2.2401 },
+      { symbol: 'BTCUSDT', last: 104_250.5, prevClose: 103_100 },
+      { symbol: 'NEARUSDT', last: 60.21, prevClose: 61.9 },
+      { symbol: '1000SHIBUSDT', last: 0.01354, prevClose: 0.01321 },
+      { symbol: 'AAPL', last: 231.4, prevClose: 229.85 },
+    ];
+    s.widget.setQuotes(quotes);
+    document.querySelector('.tcw-watchlist-sort')?.click();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const cellsOf = () => [...document.querySelectorAll('.tcw-watchlist-row .tcw-watchlist-price')].map((el) => el.getBoundingClientRect().left);
+    const before = cellsOf();
+    // A price that ticks shorter: the columns hold.
+    s.widget.setQuotes([{ symbol: 'BTCUSDT', last: 9.5, prevClose: 9.3 }]);
+    s.widget.setQuotes([{ symbol: 'BTCUSDT', last: 104_250.5, prevClose: 103_100 }]);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const after = cellsOf();
+    const checks = () => {
+      const issues = [];
+      const rows = [...document.querySelectorAll('.tcw-watchlist-row')];
+      if (rows.length !== symbols.length) return [`${rows.length} rows of ${symbols.length}`];
+      for (const row of rows) {
+        const ticker = row.querySelector('.tcw-watchlist-ticker');
+        const base = row.querySelector('.tcw-watchlist-base');
+        const quote = row.querySelector('.tcw-watchlist-quote');
+        if (base && base.scrollWidth > base.clientWidth + 1) issues.push(`${row.dataset.symbol}: its base is cut`);
+        if (quote && ticker) {
+          const t = ticker.getBoundingClientRect();
+          const q = quote.getBoundingClientRect();
+          const onLine = q.top < t.bottom - 1;
+          if (onLine && (q.right > t.right + 0.5 || q.left < t.left - 0.5)) issues.push(`${row.dataset.symbol}: its quote is cut`);
+        }
+      }
+      const changes = rows.map((row) => parseFloat(row.querySelector('.tcw-watchlist-change').textContent.replace(/[^0-9.+-]/g, '')));
+      if (changes.some((c, i) => i > 0 && c > changes[i - 1])) issues.push(`not sorted by change: ${changes.join(' ')}`);
+      if (document.querySelector('.tcw-watchlist-sort')?.getAttribute('aria-pressed') !== 'true') issues.push('the sort button does not show it is on');
+      // A quote goes from every row of it or from none: "NEAR" among "AVAX/USDT" read as a row unlike the rest.
+      const quoteShown = new Map();
+      for (const quote of document.querySelectorAll('.tcw-watchlist-quote')) {
+        const ticker = quote.closest('.tcw-watchlist-ticker').getBoundingClientRect();
+        const box = quote.getBoundingClientRect();
+        const shown = box.width > 1 && box.top < ticker.bottom - 1;
+        const seen = quoteShown.get(quote.textContent);
+        if (seen !== undefined && seen !== shown) issues.push(`${quote.textContent} shows on some rows and not on others`);
+        quoteShown.set(quote.textContent, shown);
+      }
+      if (before.some((x, i) => Math.abs(x - after[i]) > 0.5)) issues.push('the price column moved when a price ticked shorter');
+      return issues;
+    };
+    return { ...s, checks };
+  },
+
   /** A position with no stop-loss or take-profit, and one with only a stop: SL and TP buttons on the entries' tags. */
   async positionAddStops() {
     const s = await widget({ trading: true });
@@ -911,6 +1096,39 @@ const SCENES = {
       return problems;
     };
     return { ...s, broker, checks };
+  },
+
+  /**
+   * Fills as a broker tells them: one of an order and one that closed a
+   * position, marked on their bars; the two a split restated the position
+   * with, listed as adjustments and not marked; and the close told a second
+   * time with its id, as from the broker's history, which is no fifth fill.
+   */
+  async fillAdjustments() {
+    const s = await widget({ trading: true });
+    const bars = s.chart.getData();
+    const at = (back) => bars[bars.length - back];
+    const closed = { id: 't2', orderId: 'o2', side: 'sell', price: at(30).high, quantity: 1, time: at(30).time, reason: 'close', pnl: 12.5 };
+    s.chart.addFill({ id: 't1', orderId: 'o1', side: 'buy', price: at(40).low, quantity: 2, time: at(40).time, reason: 'order' });
+    s.chart.addFill(closed);
+    s.chart.addFill({ id: 'r1', orderId: 'x1', side: 'sell', price: at(20).close, quantity: 1, time: at(20).time, reason: 'adjustment' });
+    s.chart.addFill({ id: 'r2', orderId: 'x2', side: 'buy', price: at(20).low, quantity: 2, time: at(20).time, reason: 'adjustment' });
+    s.chart.addFill({ ...closed });
+    s.widget.toggleAccountPanel(true);
+    // Its code loads when first opened: wait for the panel, then show its fills (the third tab, in any language).
+    for (let i = 0; i < 50 && !document.querySelector('.tcw-account-tab'); i++) await new Promise((done) => setTimeout(done, 20));
+    host.querySelectorAll('.tcw-account-tab')[2]?.click();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const checks = () => {
+      const problems = [];
+      if (s.chart.getFills().length !== 4) problems.push(`the fill told twice by its id is kept ${s.chart.getFills().length - 3} times`);
+      if (s.chart.getRealisedPnl() !== 12.5) problems.push('the profit of the fill told twice is counted twice');
+      if (s.chart.getActivityLog().filter((entry) => entry.kind === 'filled').length !== 4) problems.push('the fill told twice is logged twice');
+      const named = [...host.querySelectorAll('tbody td')].filter((cell) => cell.textContent === 'Adjustment').length;
+      if (!locale && named !== 2) problems.push(`the history names ${named} of the split's two fills an adjustment`);
+      return problems;
+    };
+    return { ...s, checks };
   },
 
   /**
@@ -1101,6 +1319,55 @@ const SCENES = {
         const box = cell.getBoundingClientRect();
         if (box.left < ticket.left || box.right > ticket.right) problems.push(`"${cell.textContent}" reaches outside the ticket`);
       }
+      return problems;
+    };
+    return { ...s, checks };
+  },
+
+  /**
+   * The band a futures exchange takes limits in, counted from the mark price: the most a buy goes
+   * at and the least a sell does over the ticket's price, and a stop-limit whose limit is over the
+   * most, named in sight over the ticket's foot. With the account panel open the dock is short:
+   * what was wrong sat beneath the foot, and Place read as broken.
+   */
+  async orderPriceBand() {
+    const s = await widget({ trading: true });
+    const last = s.chart.roundPrice(lastClose(s.chart));
+    const band = { maxBuy: s.chart.roundPrice(last * 1.01), minSell: s.chart.roundPrice(last * 0.99) };
+    s.chart.setOrderPriceBand(band);
+    s.widget.toggleAccountPanel(true);
+    s.widget.trading.openOrderTicket(undefined, { side: 'buy' });
+    const settle = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    for (let i = 0; i < 50 && !host.querySelector('.tcw-order-ticket [data-ticket-field="type"]'); i++) await new Promise((done) => setTimeout(done, 20));
+    host.querySelector('.tcw-order-ticket [data-ticket-field="type"] [data-value="stopLimit"]')?.click();
+    await settle();
+    const type = (name, value) => {
+      const input = host.querySelector(`.tcw-order-ticket input[data-ticket-field="${name}"]`);
+      if (!input) return;
+      input.value = String(value);
+      input.dispatchEvent(new Event('input'));
+    };
+    type('stopPrice', s.chart.roundPrice(last * 1.005));
+    type('price', s.chart.roundPrice(last * 1.02));
+    await settle();
+    const checks = () => {
+      const problems = [];
+      const cells = [...host.querySelectorAll('.tcw-ticket-band .tcw-ticket-limit')];
+      if (cells.map((cell) => cell.dataset.limit).join() !== 'maxBuy,minSell') problems.push(`the ticket's band shows "${cells.map((cell) => cell.textContent).join(' | ')}"`);
+      const ticket = host.querySelector('.tcw-order-ticket').getBoundingClientRect();
+      for (const cell of cells) {
+        const box = cell.getBoundingClientRect();
+        if (box.left < ticket.left - 0.5 || box.right > ticket.right + 0.5) problems.push(`"${cell.textContent}" reaches outside the ticket`);
+      }
+      const said = host.querySelector('.tcw-ticket-problems');
+      if (!said?.textContent) return [...problems, 'a limit over the most a buy goes at is not named'];
+      if (!host.querySelector('.tcw-ticket-place')?.disabled) problems.push('Place is on for a limit over the most a buy goes at');
+      // In sight: over the foot, and what is at its middle is its own text.
+      const box = said.getBoundingClientRect();
+      const foot = host.querySelector('.tcw-order-ticket .tcw-modal-footer').getBoundingClientRect();
+      if (box.bottom > foot.top + 0.5) problems.push(`what is wrong (${Math.round(box.top)}–${Math.round(box.bottom)}) is under the foot (from ${Math.round(foot.top)})`);
+      const at = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      if (!at || !said.contains(at)) problems.push('what is wrong is covered');
       return problems;
     };
     return { ...s, checks };
@@ -1360,6 +1627,60 @@ const SCENES = {
     return s;
   },
 
+  /**
+   * A number between a − and a + is one field in every look: the quantity on the chart and the
+   * bracket bar's, drawn in Capsule and measured in each look. The field inside kept an edge, a
+   * corner and a focus line of its own in the looks other than Graphite: a box in a box.
+   */
+  async stepperLooks() {
+    const shown = ui ?? 'capsule';
+    const s = await widget({ ui: shown, trading: true, instantOrders: true });
+    const last = lastClose(s.chart);
+    s.chart.connectExecution(new PaperExecutionAdapter({ markPrice: last }));
+    s.chart.setBidAsk({ bid: last * 0.9998, ask: last * 1.0003 });
+    s.widget.startBracket('buy', { quantity: 2 });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const checks = () => {
+      const problems = [];
+      const fields = [...host.querySelectorAll('.tcw-stepper input')].filter((field) => field.getClientRects().length > 0);
+      if (fields.length < 2) problems.push(`${fields.length} steppers are shown, the chart's and the bracket bar's are`);
+      for (const look of ['graphite', 'modern', 'print', 'studio', 'terminal', 'capsule', 'desk']) {
+        s.widget.setUI(look);
+        for (const field of fields) {
+          const where = `${look}: the field in ${field.closest('.tcw-quote-quantity') ? 'the chart’s' : 'the bracket bar’s'} stepper`;
+          for (const state of ['at rest', 'in focus']) {
+            if (state === 'in focus') field.focus();
+            const style = getComputedStyle(field);
+            if (style.borderTopStyle !== 'none' && style.borderTopWidth !== '0px') problems.push(`${where} has an edge of its own ${state} (${style.borderTopWidth} ${style.borderTopColor})`);
+            if (style.borderTopLeftRadius !== '0px') problems.push(`${where} has a corner of its own ${state} (${style.borderTopLeftRadius})`);
+            if (style.boxShadow !== 'none') problems.push(`${where} has a ring of its own ${state}`);
+            field.blur();
+          }
+        }
+      }
+      s.widget.setUI(shown);
+      return problems;
+    };
+    return { ...s, checks };
+  },
+
+  /** A note said while a bracket is being placed (an order refused): it stands above the bracket's bar, not behind it. */
+  async bracketToast() {
+    const s = await widget({ trading: true });
+    s.widget.startBracket('buy', { quantity: 2 });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    s.widget.toast('Order refused: the market is closed', 'error');
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const checks = () => {
+      const toast = document.querySelector('.tcw-toast')?.getBoundingClientRect();
+      const bar = document.querySelector('.tcw-bracket-bar')?.getBoundingClientRect();
+      if (!toast || !bar || bar.height === 0) return ['no note, or no bracket bar, to compare'];
+      const apart = toast.bottom <= bar.top || toast.top >= bar.bottom || toast.right <= bar.left || toast.left >= bar.right;
+      return apart ? [] : ['the note and the bracket bar are in one place'];
+    };
+    return { ...s, checks };
+  },
+
   /** The favorites toolbar shown over the chart, with four pinned tools and one of them in use. */
   async favoritesBar() {
     localStorage.removeItem('tcw:favoritesBar');
@@ -1412,6 +1733,43 @@ const SCENES = {
     document.querySelector('.tcw-toolbar-symbol')?.click();
     await new Promise((resolve) => setTimeout(resolve, 400));
     return s;
+  },
+
+  /**
+   * The symbol search with many kinds of symbol and many exchanges: on a phone the kinds' tabs
+   * and the exchanges' list share a row, and no tab may sit under the list.
+   */
+  async symbolSearchKinds() {
+    const kinds = ['crypto', 'perp', 'stock', 'forex', 'index', 'futures', 'etf', 'bond'];
+    const venues = ['Binance', 'Hyperliquid', 'NASDAQ', 'OANDA', 'CME'];
+    const s = await widget({
+      symbols: kinds.flatMap((type, i) => venues.map((exchange, j) => ({
+        symbol: `${type.toUpperCase().slice(0, 3)}${i}${j}`, description: `${type} ${exchange}`, exchange, type,
+        // A logo drawn dark on nothing, as some coins' are: it faded into a dark row.
+        ...(j === 0 ? { logo: DARK_GLYPH_LOGO } : {}),
+      }))),
+    });
+    document.querySelector('.tcw-toolbar-symbol')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const checks = () => {
+      const exchanges = [...document.querySelectorAll('.tcw-ss-filters > *')].filter((el) => !el.classList.contains('tcw-ss-kinds') && el.getClientRects().length).pop();
+      const list = exchanges?.getBoundingClientRect();
+      const strip = document.querySelector('.tcw-ss-kinds')?.getBoundingClientRect();
+      if (!list || !strip) return ['no kinds or exchanges to check'];
+      const issues = [];
+      const ltr = getComputedStyle(document.querySelector('.tcw-ss')).direction !== 'rtl';
+      const overlap = ltr ? strip.right - list.left : list.right - strip.left;
+      const sameRow = strip.bottom > list.top && strip.top < list.bottom;
+      if (overlap > 0.5 && sameRow) issues.push(`the kinds' tabs run ${overlap.toFixed(1)} px under the exchanges' list`);
+      // On a phone the tabs scroll: beside the list, the fade at their end reads as cut off by it.
+      if (innerWidth <= 640 && sameRow) issues.push('on a phone the kinds share their row with the exchanges\' list');
+      const logo = document.querySelector('img.tcw-ss-badge');
+      if (theme === 'dark' && logo && getComputedStyle(logo).backgroundColor === 'rgba(0, 0, 0, 0)') {
+        issues.push('a logo drawn dark sits on the dark row with no disc under it');
+      }
+      return issues;
+    };
+    return { ...s, checks };
   },
 
   /**

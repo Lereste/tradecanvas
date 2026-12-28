@@ -428,11 +428,39 @@ chart.getFeedTime()   // when the stream last told anything, ms; null before it 
   : s.phase))   // 'premarket', 'regular'…
 chart.on('sessionPhaseChange', (e) => console.log(e.payload.phase))   // { phase: 'halted', reason: 'Volatility pause', until: … } or null`}</code></pre>
 
+<h3 id="order-price-band">The band an exchange takes limits in</h3>
+<p>
+  A futures exchange takes a limit order only so far from the mark price: a buy at a price or under, a sell at a
+  price or over, and it sends both with its ticker (a "max buy price" and a "min sell price", or a buy and a sell
+  limit). Give them with <code>chart.setOrderPriceBand</code>, again each time the feed sends them: they move with the
+  mark price. One side alone is taken. Unlike the day's limits (<code>setPriceLimits</code>), each holds one side: a
+  buy may be as low as it likes.
+</p>
+<p>
+  A limit order dragged on the chart stops at its side's price, and a stop-limit's limit with it. A stop order's
+  own price is where it wakes, not what it trades at, and is not held. <code>ChartWidget</code>'s order ticket shows
+  both over its price (a press on one is the order's price), names a limit past its side's before the order goes,
+  and follows the band as it moves without being drawn anew; a limit asked for from the chart's menu or the depth
+  ladder past its side's is not sent, with a note. On a market with a ceiling and a floor too, an order is held by
+  whichever is nearer. The band is the symbol's: another symbol starts with none, and <code>null</code> takes it
+  away. <code>orderPriceBandChange</code> tells each change.
+</p>
+<p>
+  An exchange counts the band from the mark price, which is seldom a price of the grid:
+  <code>getOrderPriceBand</code> and the event give each side as a price an order may be at, the highest step not
+  over the most a buy goes at and the lowest not under the least a sell does. The order draft, a bracket's entry
+  and the headless chart's own right-click menu are held by the day's limits alone: past the band, the exchange
+  answers, and <code>executionError</code> tells it.
+</p>
+<pre><code>{`feed.on('ticker', (t) => chart.setOrderPriceBand({ maxBuy: t.buyLimit, minSell: t.sellLimit }))
+chart.getOrderPriceBand()   // { maxBuy: 67553.9, minSell: 66216.3 } on a step of 0.1, or null
+chart.on('orderPriceBandChange', (e) => console.log(e.payload.band))`}</code></pre>
+
 <h3 id="confirmations">Confirmations</h3>
 <p>
   A trade that one press would make is confirmed first in <code>ChartWidget</code>: a position closed or reversed
-  (its row in the account panel, its buttons on the chart), and an order from the right-click menu or the depth
-  ladder. The dialog says the trade in full (the side, the quantity, the price, the symbol); Enter does it, Escape
+  (its row in the account panel, its buttons on the chart), an order from the right-click menu or the depth
+  ladder, and an <a href="#instant-orders">instant order</a> from Sell or Buy on the chart. The dialog says the trade in full (the side, the quantity, the price, the symbol); Enter does it, Escape
   leaves it undone. <code>confirmOrders: false</code> is one-click trading, for a broker whose traders ask for it.
   The order ticket is not asked about twice: its Place is the confirmation. On the depth ladder a press on a bid
   places a buy limit at that price, joining the bids there, and a press on an ask a sell limit; each cell says so,
@@ -510,17 +538,38 @@ chart.modifyPositionIntent({ positionId: 'pos-1', trailingStop: 150 }) // the st
 
 <h2>Fills on the chart</h2>
 <p>
-  Each fill shows as a small mark on its bar: solid where it opened a position,
+  A fill shows as a small mark on its bar: solid where it opened a position,
   hollow where it closed one. The chart records the fills an adapter reports and
   emits <code>executionFill</code> with why it happened (<code>'order'</code>,
   <code>'close'</code>, <code>'reverse'</code>, <code>'stopLoss'</code>,
-  <code>'takeProfit'</code>) and the profit or loss it realised.
+  <code>'takeProfit'</code>, <code>'liquidation'</code>, or <code>'adjustment'</code>,
+  which has no mark: see below) and the profit or loss it realised.
+</p>
+<p id="fill-ids">
+  Give a fill the <code>id</code> the broker gives it (a trade or an execution id) and it is kept once: one that
+  comes again with an id the account was told already is that fill, not another, and is left out, so a fill read
+  from the broker's history after its stream told of it is marked, logged and counted once, as it was first
+  told, and no second <code>executionFill</code> follows. That is how to bring in what a stream leaves out: read
+  the history and give each fill to <code>addFill</code>. An id is the fill's own within the
+  <code>symbol</code> it names (some exchanges number their trades symbol by symbol), so name the symbol, the
+  same each time; the ids are remembered until <code>clearFills</code>. Fills are kept in the order they are
+  told: one read late is the last of them, whatever its time. A fill with no <code>id</code> is always a fill
+  of its own.
+</p>
+<p id="fill-adjustments">
+  Some fills are no trade of the trader's: after a stock split or a reverse split an exchange restates a
+  position with a fill that closes it at the old size and one that opens it at the new one. Give those
+  <code>reason: 'adjustment'</code>. They are kept with the fills, and the widget's History and Log name them
+  "Adjustment" where an unknown reason reads "Order"; the chart puts no mark on their bars, since nothing was
+  traded at their price. Their <code>pnl</code>, if they carry one, is counted like any fill's.
 </p>
 <pre><code>{`chart.on('executionFill', (e) => {
-  const { side, price, quantity, reason, pnl } = e.payload
+  const { id, side, price, quantity, reason, pnl } = e.payload
 })
 
-chart.addFill({ orderId: 'o-7', side: 'buy', price: 64_150, quantity: 1, time: Date.now() })
+chart.addFill({ id: 't-91', symbol: 'BTCUSDT', orderId: 'o-7', side: 'buy', price: 64_150, quantity: 1, time: Date.now() })
+chart.addFill({ id: 't-91', symbol: 'BTCUSDT', orderId: 'o-7', side: 'buy', price: 64_150, quantity: 1, time: Date.now() })  // the same fill: left out
+chart.addFill({ id: 't-92', symbol: 'AAPL', orderId: 'o-8', side: 'sell', price: 180, quantity: 10, time: Date.now(), reason: 'adjustment' })
 chart.getFills()        // the latest 1000
 chart.getRealisedPnl()  // every fill's P&L since the last clearFills
 chart.clearFills()
@@ -639,7 +688,8 @@ chart.on('priceAxisAdd', (e) => openMyMenu(e.payload.x, e.payload.y, e.payload.p
   buttons under the chart's legend, each with the price it would trade at: the best bid on Sell and the best ask
   on Buy with the spread between them (<code>chart.setBidAsk</code>, or a feed whose ticks carry them), else the
   last price on both, as on a replay or when the feed gives one side only. A press opens the order ticket on that
-  side. <code>executionChange</code> says when an adapter is connected or taken away, <code>bidAskChange</code>
+  side, or with <a href="#instant-orders">instant orders</a> on, asks for the order itself.
+  <code>executionChange</code> says when an adapter is connected or taken away, <code>bidAskChange</code>
   when the bid and the ask change, and the <code>tradeButtons</code> switch turns the buttons off.
 </p>
 <pre><code>{`const widget = new ChartWidget(host, {
@@ -652,6 +702,42 @@ widget.toggleAccountPanel(true)
 // The panel follows ordersChange, positionsChange, executionFill and each tick.
 
 widget.getChart().getActivityLog().at(-1)   // { time, kind: 'filled', side: 'buy', quantity: 1, price: 64_000, reason: 'order' }`}</code></pre>
+
+<h3 id="instant-orders">Instant orders</h3>
+<p>
+  With instant orders on, a quantity takes the spread's place between Sell and Buy on the chart, and a press on
+  either asks for an order at the market for that quantity, where it otherwise opens the ticket. The buttons are
+  filled while they do, and each says what a press sends. They are off until asked for:
+  <code>instantOrders: true</code> starts with them on, the trader turns them on and off in the toolbar's Trade
+  menu, <code>widget.setInstantOrders(on)</code> does it from code and <code>widget.isInstantOrders()</code> reads
+  it.
+</p>
+<p>
+  The order is confirmed first, as any trade one press would make is, so it takes
+  <code>confirmOrders: false</code> as well for one press to send it. It is held back where the ticket's own
+  market order is, with a note that says why: with no live price (a feed that is down, or quiet for longer than
+  <code>feedQuietAfter</code>), while trading is halted, without a quantity or with one the market's lot does not
+  take, and under a broker's rules that have no order at the market; where they have one, the order goes by its
+  name (<code>exchangeType</code>). The quantity starts on the market's lot (else 1), its − and + move it by
+  that, and it starts over with the symbol.
+</p>
+<p>
+  After an order goes, the buttons take no press until the broker answers it, and for half a second at least:
+  a double press is one order, however fast the broker is. With no answer in ten seconds they take a press
+  again and say to check the orders first. The widget does not keep the choice between visits:
+  <code>onInstantOrdersChange</code> says when it changes, for an app that does. The
+  <code>instantOrders</code> switch takes the entry out of the Trade menu and keeps them off, for a broker that
+  must not offer them.
+</p>
+<pre><code>{`const widget = new ChartWidget(host, {
+  trading: true,
+  instantOrders: localStorage.getItem('instant') === '1',                         // as the trader left it
+  onInstantOrdersChange: (on) => localStorage.setItem('instant', on ? '1' : '0'),
+  // confirmOrders: false,                 // one press sends, with no dialog
+  // features: { instantOrders: false },   // never offered
+})
+widget.setInstantOrders(true)
+widget.isInstantOrders()   // true`}</code></pre>
 <p>
   Fill marks belong to the symbol on the chart: switching symbol in the widget starts
   the next one with none.

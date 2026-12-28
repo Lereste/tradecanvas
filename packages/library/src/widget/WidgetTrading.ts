@@ -1,11 +1,12 @@
 import type { WidgetAccountPanel } from './WidgetAccountPanel.js';
 import type { LazyPanel } from './lazyPart.js';
 import type { WidgetOrderTicket, OrderTicketStart } from './WidgetOrderTicket.js';
-import { ticketTimeInForce, type OrderTicketRules, type PriceLimitName } from './orderTicket.js';
+import { bandPrice, ticketTimeInForce, type OrderTicketRules, type PriceLimitName } from './orderTicket.js';
+import { instantOrder, type InstantOrderProblem } from './instantOrder.js';
 import { WidgetBracketBar } from './WidgetBracketBar.js';
 import type { WidgetDepthLadder } from './WidgetDepthLadder.js';
 import type { WidgetQuoteButtons } from './WidgetQuoteButtons.js';
-import type { DepthData, ExecutionErrorPayload, FillEvent, SessionPhase } from '@tradecanvas/commons';
+import type { DepthData, ExecutionErrorPayload, FillEvent, OrderPlaceIntent, OrderPriceBand, OrderSide, SessionPhase } from '@tradecanvas/commons';
 import { stepDecimals, stopsMarketOrders, tickerOf } from '@tradecanvas/commons';
 import { fill, type MessageKey } from './i18n.js';
 import { positionLevels, type BracketSize } from '@tradecanvas/core';
@@ -19,6 +20,25 @@ const LIMIT_EPSILON = 1e-9;
 
 /** The digits a quantity is written to when it is a sum of parts: the sum's rounding is past them. */
 const QUANTITY_DIGITS = 12;
+
+/** How long Sell and Buy wait for the broker's answer to an instant order before they take a press again: as long as the ticket waits before it says so. */
+const INSTANT_ANSWER_MS = 10_000;
+
+/**
+ * The moment after an instant order went in which another press is the same press: the second
+ * click of a double click, however fast the broker answered the first. Longer than a double
+ * click takes; a trader who means two orders presses twice.
+ */
+const INSTANT_HOLD_MS = 500;
+
+/** An instant order on its way: what the broker's answer is known by, and what is said once it is taken. */
+interface InstantSent {
+  id: string;
+  text: string;
+  /** The note showing when it went: one shown since says more of the order than "sent". */
+  note: HTMLElement | null;
+  timer: ReturnType<typeof setTimeout>;
+}
 
 /** Why the adapter refused something: its own words when it gave them, else the error's. */
 export function refusalReason(error: Pick<ExecutionErrorPayload, 'message' | 'cause'>): string {
@@ -35,6 +55,8 @@ export interface TradingHost {
   formatAlertPrice: ChartWidget['formatAlertPrice'];
   say: ChartWidget['say'];
   sayHeld: ChartWidget['sayHeld'];
+  /** The note showing now, or null. */
+  shownNote: () => HTMLElement | null;
   setHeldAction: ChartWidget['setHeldAction'];
   /** The order the ticket shows the day's ceiling, reference and floor in (`priceLimitOrder`). */
   readonly priceLimitOrder: readonly PriceLimitName[] | undefined;
@@ -204,7 +226,173 @@ export class WidgetTrading {
     const last = this.host.chart.getData().at(-1)?.close ?? null;
     // Both sides or neither: one side beside the last price is no spread, and a bid is no price to buy at.
     buttons.update(this.quote() ?? { bid: last, ask: last });
+    this.showInstant(buttons);
     return true;
+  }
+
+  /** Whether Sell and Buy on the chart send at the market (`instantOrders`, `setInstantOrders`). */
+  private instant = false;
+
+  /** What the buttons' quantity was last started for: the symbol and its lot, or null with instant orders off. */
+  private instantFor: string | null = null;
+
+  /** The instant order the broker has not answered yet: until it does, the buttons take no press. */
+  private instantSent: InstantSent | null = null;
+
+  /** Runs out `INSTANT_HOLD_MS` after an instant order went: until then the buttons take no press either. */
+  private instantHold: ReturnType<typeof setTimeout> | null = null;
+
+  /** Whether instant orders are on. */
+  isInstant(): boolean {
+    return this.instant;
+  }
+
+  /**
+   * Instant orders on or off: on, a press on Sell or Buy on the chart asks for an order at the
+   * market, for the quantity between them. They stay off under their switch. Returns whether
+   * anything changed.
+   */
+  setInstantOrders(on: boolean): boolean {
+    const next = on && this.host.featureState.instantOrders;
+    if (next === this.instant) return false;
+    this.instant = next;
+    this.refreshQuote();
+    return true;
+  }
+
+  /** The buttons' quantity field follows instant orders, and starts over with the symbol and with its lot. */
+  private showInstant(buttons: WidgetQuoteButtons): void {
+    const lot = this.lot();
+    const now = this.instant ? `${this.host.state.symbol}|${lot ?? ''}` : null;
+    if (now === this.instantFor) return;
+    this.instantFor = now;
+    if (now === null) {
+      buttons.setInstant(null);
+      return;
+    }
+    const board = lot !== undefined && lot > 1 ? lot : null;
+    // A lot, else the quantity's own last digit, as the bracket's field and the ticket step.
+    buttons.setInstant({ quantity: this.quickQuantity(), step: (q) => board ?? lastDigitStep(q) });
+  }
+
+  /** Sell or Buy on the chart was pressed: the ticket on that side, or with instant orders on, the order itself. */
+  quoteTrade(side: OrderSide): void {
+    if (this.instant) this.placeInstantOrder(side);
+    else this.openOrderTicket(undefined, { side });
+  }
+
+  /** Ask for an order at the market for the quantity between the buttons, once it is confirmed. */
+  private placeInstantOrder(side: OrderSide): void {
+    const quantity = this.quoteButtons?.quantity() ?? Number.NaN;
+    if (!this.instantIntent(side, quantity)) return;
+    const symbol = this.host.state.symbol;
+    const order = this.host.t(side === 'buy' ? 'order.buyMarket' : 'order.sellMarket');
+    this.host.confirm({
+      title: this.host.t('confirm.place'),
+      text: fill(this.host.t('confirm.order'), { order, quantity: String(quantity), symbol: symbol ? tickerOf(symbol) : '' }).replace(/\s+/g, ' ').trim(),
+      confirmLabel: this.host.t('confirm.place'),
+    }, () => {
+      // Asked a moment ago: instant orders may be off since, the order was this symbol's, and the
+      // feed, the session and the price may have moved.
+      if (!this.instant || this.host.state.symbol !== symbol) return;
+      const intent = this.instantIntent(side, quantity);
+      if (intent) this.sendInstant(intent);
+    });
+  }
+
+  /**
+   * The instant order for `quantity` as things stand now, or null having said why none goes: no
+   * live price (a market order fills at whatever the market is), trading halted, a quantity the
+   * market does not take, a broker that takes no order at the market. Null without a word while
+   * one is on its way, or went a moment ago.
+   */
+  private instantIntent(side: OrderSide, quantity: number): OrderPlaceIntent | null {
+    if (this.instantSent || this.instantHold !== null) return null;
+    if (this.feed !== 'live') {
+      this.host.say(this.host.t('order.noLivePrice'), 'error');
+      return null;
+    }
+    if (!this.marketOpenToOrders()) return null;
+    const rules = this.orderRules();
+    const quote = this.quote();
+    const price = quote ? (side === 'buy' ? quote.ask : quote.bid) : this.host.chart.getData().at(-1)?.close ?? null;
+    const made = instantOrder(side, quantity, price, rules);
+    if ('intent' in made) return made.intent;
+    this.host.say(this.instantProblemText(made.problem, rules), 'error');
+    return null;
+  }
+
+  /** Why no instant order goes, in the ticket's own words. */
+  private instantProblemText(problem: InstantOrderProblem, rules: OrderTicketRules): string {
+    if (problem === 'kind') return this.host.t('order.kindNotTaken');
+    const text = this.host.t(`ticket.problem.${problem}` as MessageKey);
+    if (problem === 'lot') return fill(text, { lot: rules.lot ?? 1 });
+    const { limits } = rules;
+    if (problem !== 'priceLimits' || !limits) return text;
+    return fill(text, { floor: this.host.formatAlertPrice(limits.floor), ceiling: this.host.formatAlertPrice(limits.ceiling) });
+  }
+
+  /** Send the order, and hold the buttons until the broker answers it: one press is one order. */
+  private sendInstant(intent: OrderPlaceIntent): void {
+    const text = fill(this.host.t('ticket.sent'), {
+      side: this.host.t(intent.side === 'buy' ? 'ticket.buy' : 'ticket.sell'),
+      quantity: intent.quantity ?? 1,
+      price: this.host.formatAlertPrice(intent.price),
+    });
+    const note = this.host.shownNote();
+    const id = this.host.chart.placeOrderIntent(intent)?.clientOrderId;
+    // Trading is off in the chart: nothing went.
+    if (id === undefined) return;
+    this.instantHold = setTimeout(() => {
+      this.instantHold = null;
+      this.showInstantBusy();
+    }, INSTANT_HOLD_MS);
+    // With no broker the order is an event for the app, and nobody will say what became of it.
+    if (this.host.chart.getExecutionAdapter()) {
+      const timer = setTimeout(() => this.instantUnanswered(id), INSTANT_ANSWER_MS);
+      this.instantSent = { id, text, note, timer };
+    } else {
+      this.host.say(text);
+    }
+    this.showInstantBusy();
+  }
+
+  /** The buttons take no press while an instant order awaits its answer, and for a moment after one went. */
+  private showInstantBusy(): void {
+    this.quoteButtons?.setBusy(this.instantSent !== null || this.instantHold !== null);
+  }
+
+  /**
+   * The broker answered an order (taken or refused): where it is the instant order waited on,
+   * the buttons take a press again. Returns what is said of it once taken; null for another order.
+   */
+  instantAnswered(id: string | undefined): Pick<InstantSent, 'text' | 'note'> | null {
+    const sent = this.instantSent;
+    if (!sent || sent.id !== id) return null;
+    this.dropInstantWait();
+    return sent;
+  }
+
+  /** The buttons stop waiting for an answer: it came, or the broker it was asked of is gone. */
+  dropInstantWait(): void {
+    if (!this.instantSent) return;
+    clearTimeout(this.instantSent.timer);
+    this.instantSent = null;
+    this.showInstantBusy();
+  }
+
+  /** The widget is going: no timer of an instant order outlives it. */
+  endInstantOrders(): void {
+    if (this.instantHold !== null) clearTimeout(this.instantHold);
+    this.instantHold = null;
+    this.dropInstantWait();
+  }
+
+  /** No answer in time: the buttons are not held for good, and the trader is told to look before sending again. */
+  private instantUnanswered(id: string): void {
+    if (this.instantSent?.id !== id) return;
+    this.dropInstantWait();
+    this.host.say(this.host.t('ticket.noAnswer'), 'error');
   }
 
   /** Open or close the account panel (no argument: the other way from now). */
@@ -274,10 +462,16 @@ export class WidgetTrading {
       ...(broker.timesInForce ? { timesInForce: broker.timesInForce } : {}),
       ...(broker.lot !== undefined ? { lot: broker.lot } : {}),
     } : {};
-    if (!market) return given;
-    const stepped = market.priceStep !== undefined || (market.priceSteps?.length ?? 0) > 0;
+    // The symbol's own step is a grid as a market's is: the chart snaps a price set by hand to it.
+    const tick = this.host.chart.getSymbolInfo()?.minTick;
+    const roundPrice = (p: number) => this.host.chart.roundPrice(p);
+    // What the exchange takes limits in now is the symbol's, on a market with rules of its own or none.
+    const band = this.host.chart.getOrderPriceBand();
+    if (!market) return typeof tick === 'number' && tick > 0 ? { band, roundPrice, ...given } : { band, ...given };
+    const stepped = market.priceStep !== undefined || (market.priceSteps?.length ?? 0) > 0 || (typeof tick === 'number' && tick > 0);
     return {
-      roundPrice: stepped ? (p) => this.host.chart.roundPrice(p) : undefined,
+      band,
+      roundPrice: stepped ? roundPrice : undefined,
       limits: this.host.chart.getPriceLimits(),
       limitOrder: this.host.priceLimitOrder,
       lot: market.volumeUnit,
@@ -293,6 +487,8 @@ export class WidgetTrading {
   setOrderRules(rules: BrokerOrderRules | null): void {
     this.brokerRules = rules;
     this.orderTicket?.setRules(this.orderRules());
+    // Its lot is what the buttons' quantity starts on and moves by.
+    this.refreshQuote();
   }
 
   /** The working orders the ladder marks on its rows: those of the symbol whose book it shows. */
@@ -308,6 +504,21 @@ export class WidgetTrading {
       if (!this.host.destroyed) this.refreshAccount();
     });
   }
+
+  /**
+   * What prices are written with, or the step they keep to, changed (the symbol's details, the
+   * market: an exchange changes a contract's price step): the account panel's rows are written
+   * again with the next redraw, the same as they are, and a ticket that is open is checked by the
+   * rules there are now, so a price off the new step is said before the order goes.
+   */
+  rewritePrices(): void {
+    this.accountStale = true;
+    this.refreshAccountSoon();
+    this.orderTicket?.recheck(this.orderRules());
+  }
+
+  /** Whether the panel's rows are to be written again though none changed. */
+  private accountStale = false;
 
   refreshAccount(): void {
     this.refreshQuote();
@@ -327,6 +538,10 @@ export class WidgetTrading {
       log: this.activityLog(),
       multiplier: this.host.chart.getMarket()?.contractMultiplier,
     });
+    if (this.accountStale && this.accountPanel) {
+      this.accountStale = false;
+      this.accountPanel.rewrite();
+    }
     this.orderTicket?.setLastPrice(price, this.quote());
   }
 
@@ -457,11 +672,31 @@ export class WidgetTrading {
     return false;
   }
 
+  /**
+   * Whether a limit of `side` may be at `price` now: on its side of the band the exchange takes
+   * limits in (`chart.setOrderPriceBand`). Past it, it says what the side goes at, in the ticket's
+   * own words, and answers no.
+   */
+  private insideBand(side: 'buy' | 'sell', price: number): boolean {
+    const which = side === 'buy' ? 'maxBuy' : 'minSell';
+    const bound = bandPrice(this.host.chart.getOrderPriceBand(), which);
+    if (bound === undefined || (side === 'buy' ? price <= bound + LIMIT_EPSILON : price >= bound - LIMIT_EPSILON)) return true;
+    this.host.say(fill(this.host.t(`ticket.problem.${which}`), { price: this.host.formatAlertPrice(bound) }), 'error');
+    return false;
+  }
+
+  /** The band the exchange takes limits in moved (`orderPriceBandChange`): a ticket that is open shows it and checks its order by it. */
+  setOrderPriceBand(band: OrderPriceBand | null): void {
+    this.orderTicket?.setBand(band);
+  }
+
   /** Ask for a limit or stop order at `price`, for the market's lot, and say so. Past the day's limits it is not asked for. */
   placeOrderAt(kind: 'buyLimit' | 'sellLimit' | 'buyStop' | 'sellStop', price: number): void {
     if (!this.feedUp() || !this.allowedToday(price)) return;
     const side = kind.startsWith('buy') ? 'buy' : 'sell';
     const stop = kind.endsWith('Stop');
+    // A stop's price is where it wakes: the exchange's band holds a limit's alone.
+    if (!stop && !this.insideBand(side, price)) return;
     const quantity = this.quickQuantity();
     // Under a broker's rules it is one of the broker's kinds, by the exchange's name and with a time in force it takes.
     const rules = this.orderRules();
@@ -483,6 +718,8 @@ export class WidgetTrading {
     }, () => {
       // Asked a moment ago: the feed may have gone since, and the price was this symbol's.
       if (this.host.state.symbol !== symbol || !this.feedUp()) return;
+      // The band moves with the mark price: it may have left the order outside it.
+      if (!stop && !this.insideBand(side, price)) return;
       this.host.chart.placeOrderIntent(stop ? { side, type: 'stop', price, stopPrice: price, quantity, ...named } : { side, type: 'limit', price, quantity, ...named });
       this.host.say(order);
     });

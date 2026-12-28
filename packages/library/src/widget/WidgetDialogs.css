@@ -163,6 +163,8 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 0 var(--tcw-space-4) var(--tcw-space-5);
+  /* A row the keyboard goes to stops under the kind's name held at the top, not behind it. */
+  scroll-padding-top: calc(var(--tcw-space-5) + var(--tcw-space-2) + 1lh);
 }
 
 /* Each kind's name stays at the top while its indicators scroll under it. */
@@ -220,6 +222,8 @@
   outline: none;
   box-shadow: var(--tcw-ring);
 }
+/* Inside the row: the kind's name held above the first row covered the ring's top side. */
+.tcw-ip-add:focus-visible { box-shadow: inset var(--tcw-ring); }
 
 .tcw-ip-add svg {
   flex: none;
@@ -886,9 +890,16 @@
 .tcw-ss-badge[data-kind='4'] { --tcw-ss-kind: var(--tcw-kind-4); }
 .tcw-ss-badge[data-kind='5'] { --tcw-ss-kind: var(--tcw-kind-5); }
 
+/* A logo is a coin: round, on a light disc on the dark look, where a logo drawn dark on nothing (XRP,
+   NEAR, APT) faded into the row. The light look shows it as it is. The watchlist's are drawn alike. */
 img.tcw-ss-badge {
-  background: transparent;
+  background: var(--tcw-text);
+  border-radius: 50%;
   object-fit: cover;
+}
+
+[data-tcw-theme='light'] img.tcw-ss-badge {
+  background: transparent;
 }
 
 /* The figures of a ticker, in the mono face, left to right in any widget, at the start of its column;
@@ -1219,18 +1230,24 @@ img.tcw-ss-badge {
     margin-inline: var(--tcw-space-4);
   }
 
+  /* The kinds have the row to themselves, the exchanges' list under them: side by side, the tabs
+     faded out by the list and read as cut off under it. */
+  .tcw-ss-filters {
+    flex-wrap: wrap;
+    row-gap: var(--tcw-space-3);
+  }
+
   .tcw-ss-kinds {
+    flex: 1 0 100%;
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: none;
   }
+  /* On one scrolling line, which cuts what is drawn outside a tab: the ring is drawn inside it. */
+  .tcw-ss-type:focus-visible { box-shadow: inset var(--tcw-ring); }
 
   .tcw-ss-kinds::-webkit-scrollbar {
     display: none;
-  }
-
-  .tcw-root .tcw-ss-exchange-filter {
-    max-width: 110px;
   }
 
   /* The ticker is the row's key: its column as wide as the widest ticker or exchange under it, up
@@ -1834,7 +1851,9 @@ img.tcw-ss-badge {
 
 /* Cancel and Place alone, at the end, as tall as each other. */
 .tcw-order-ticket .tcw-modal-footer { justify-content: flex-end; }
-.tcw-order-ticket .tcw-modal-footer button { height: var(--tcw-menu-item-h); padding-block: 0; }
+/* Their height by name: the dock keeps what is wrong with the order in sight over the foot, by the foot's height. */
+.tcw-order-ticket { --tcw-ticket-foot-btn-h: var(--tcw-menu-item-h); }
+.tcw-order-ticket .tcw-modal-footer button { height: var(--tcw-ticket-foot-btn-h); padding-block: 0; }
 .tcw-ticket-place {
   height: var(--tcw-menu-item-h);
   padding-inline: var(--tcw-space-6);
@@ -1929,7 +1948,7 @@ img.tcw-ss-badge {
 .tcw-root[data-tcw-ui='graphite'] .tcw-ticket-side-btn { height: 36px; font-size: var(--tcw-font-size); }
 .tcw-root[data-tcw-ui='graphite'] .tcw-order-ticket .tcw-stepper { height: 36px; }
 .tcw-root[data-tcw-ui='graphite'] .tcw-order-ticket .tcw-segment { height: 28px; }
-.tcw-root[data-tcw-ui='graphite'] .tcw-order-ticket .tcw-modal-footer button { height: 40px; }
+.tcw-root[data-tcw-ui='graphite'] .tcw-order-ticket { --tcw-ticket-foot-btn-h: 40px; }
 .tcw-root[data-tcw-ui='graphite'] .tcw-order-ticket .tcw-modal-footer .tcw-ticket-place { flex: 1; }
 /*
  * Its rows have no rules between them: their room tells them apart, and the one line left is the
@@ -1980,13 +1999,6 @@ img.tcw-ss-badge {
   background: var(--tcw-active-bg);
 }
 .tcw-root[data-tcw-ui='graphite'] .tcw-order-ticket .tcw-stepper-btn { background: var(--tcw-active-bg); }
-/* One edge and one ring to a field: the stepper's, not its input's inside it. */
-.tcw-root[data-tcw-ui='graphite'] .tcw-stepper .tcw-indi-input,
-.tcw-root[data-tcw-ui='graphite'] .tcw-stepper .tcw-indi-input:focus {
-  border: none;
-  outline: none;
-  box-shadow: none;
-}
 /* The quotes on the chart: a tint of their side with no border, the side's fill under the pointer. */
 .tcw-root[data-tcw-ui='graphite'] .tcw-quote-btn {
   border: none;
@@ -1996,6 +2008,13 @@ img.tcw-ss-badge {
   background: var(--tcw-side-fill);
   color: var(--tcw-fill-ink);
 }
+/* Instant orders: a press sends, so the quotes are filled at rest as the ticket's Place is, and a step deeper under the pointer and pressed. */
+.tcw-root[data-tcw-ui='graphite'] .tcw-quote-buttons[data-instant] .tcw-quote-btn {
+  background: var(--tcw-side-fill);
+  color: var(--tcw-fill-ink);
+}
+.tcw-root[data-tcw-ui='graphite'] .tcw-quote-buttons[data-instant] .tcw-quote-btn:hover:not(:disabled) { background: var(--tcw-side-fill-hover); }
+.tcw-root[data-tcw-ui='graphite'] .tcw-quote-buttons[data-instant] .tcw-quote-btn:active:not(:disabled) { background: var(--tcw-side-fill-active); }
 /*
  * Each has a state under the pointer and one pressed: a fill goes a step deeper each time, a
  * neutral ground a step lighter.

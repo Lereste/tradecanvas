@@ -17,7 +17,8 @@
   position: absolute;
   top: 0;
   left: 0;
-  z-index: 60;
+  /* Over whatever its control is in: a dialog in the widget (the layouts, the ticket) and a menu had it under them. */
+  z-index: 110;
   max-width: 240px;
   padding: var(--tcw-space-3) var(--tcw-space-4);
   border-radius: var(--tcw-tooltip-radius);
@@ -2394,11 +2395,15 @@
   box-shadow: inset 0 0 0 2px var(--tcw-text-dim);
 }
 
-/* A replay: the prices shown are the replay's, not the feed's. A square in the accent, no pulse,
-   told from the live dot by shape on a phone where its words are folded away. */
+/* A replay: the prices shown are the replay's, not the feed's. A play mark in the accent, no
+   pulse, told from the live dot by shape on a phone where its words are folded away. A square read
+   as "stop", near black in Graphite light. Not mirrored right to left, as players' marks are not. */
 .tcw-status-dot.tcw-replay {
+  width: 8px;
+  height: 9px;
+  border-radius: 0;
   background: var(--tcw-accent-fill);
-  border-radius: 1.5px;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
 }
 
 .tcw-status-dot.tcw-error {
@@ -2650,14 +2655,47 @@
 }
 
 .tcw-watchlist-symbol {
+  display: flex;
+  align-items: center;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
   font-size: var(--tcw-font-size-sm);
   font-weight: var(--tcw-weight-strong);
   color: var(--tcw-text);
   letter-spacing: -0.005em;
   white-space: nowrap;
+}
+
+/* One line tall, its parts wrapping onto a second that does not show: a quote with no room for all
+   of it goes whole, and a base too long for the column ends in an ellipsis. */
+.tcw-watchlist-ticker {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  height: 1.5em;
+  line-height: 1.5;
+  overflow: hidden;
+}
+
+.tcw-watchlist-base {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The quote reads under the base: the name a row is found by is the base. */
+.tcw-watchlist-quote {
+  font-weight: var(--tcw-weight);
+  color: var(--tcw-text-muted);
+}
+
+/* A quote with no room on some row goes from every row of it, still read out (set by the script). */
+.tcw-watchlist-quote.tcw-watchlist-quote-off {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 /* With a logo in the list, a row without one keeps its room: the tickers line up. */
@@ -2669,12 +2707,19 @@
    Inline whatever the page's own reset says of images (`img { display: block }` put it on a line of its own). */
 .tcw-watchlist-symbol .tcw-watchlist-logo {
   display: inline-block;
+  flex: none;
   width: 1.25em;
   height: 1.25em;
   margin-inline-end: var(--tcw-space-2);
   vertical-align: -0.25em;
-  border-radius: var(--tcw-tag-radius);
+  /* Round on a light disc on the dark look, as the symbol search's: a logo drawn dark faded into the row. */
+  border-radius: 50%;
+  background: var(--tcw-text);
   object-fit: contain;
+}
+
+[data-tcw-theme='light'] .tcw-watchlist-symbol .tcw-watchlist-logo {
+  background: transparent;
 }
 
 .tcw-watchlist-spark {
@@ -2697,6 +2742,52 @@
 
 .tcw-watchlist-price {
   color: var(--tcw-text);
+}
+
+/* Each figure's column as wide as the widest it has shown (the script counts it, in the cells' own
+   figures): a price that ticks shorter leaves the columns where they were. */
+.tcw-watchlist-price { min-width: var(--tcw-watchlist-min-price, 0); }
+.tcw-watchlist-move { min-width: var(--tcw-watchlist-min-move, 0); }
+.tcw-watchlist-change { min-width: var(--tcw-watchlist-min-change, 0); }
+
+/* The change column's name sorts the rows: a name like the others until it is pressed, then in ink
+   with the arrow of its way. */
+.tcw-watchlist-sort {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  align-self: stretch;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.tcw-watchlist-sort:hover,
+.tcw-watchlist-sort[aria-pressed='true'] {
+  color: var(--tcw-text);
+}
+/* Inside the button: the list's scroll cuts what is drawn above the head. */
+.tcw-watchlist-sort:focus-visible {
+  outline: none;
+  box-shadow: inset var(--tcw-ring);
+}
+
+/* Under a finger the head is a finger's press tall, for its sort button: a press reaching past it
+   would be cut by the list's scroll at the top and take the first row's at the bottom. */
+@media (pointer: coarse) {
+  .tcw-watchlist-columns {
+    height: var(--tcw-hit-finger);
+  }
+}
+.tcw-watchlist-sort-icon {
+  display: inline-flex;
+}
+.tcw-watchlist-sort-icon:empty {
+  display: none;
 }
 
 /* A panel too narrow for four figures drops the move first: the price and the % still read, and the
@@ -3605,7 +3696,8 @@
 .tcw-quote-buy { --tcw-side: var(--tcw-green); }
 .tcw-quote-name { font-family: var(--tcw-font); font-weight: var(--tcw-weight-strong); }
 .tcw-quote-btn:hover:not(:disabled) { background: var(--tcw-side); color: var(--tcw-bg); }
-.tcw-quote-btn:focus-visible { outline: none; box-shadow: var(--tcw-ring); }
+/* Inside the button: the strip cuts what is drawn outside it. */
+.tcw-quote-btn:focus-visible { outline: none; box-shadow: inset var(--tcw-ring); }
 .tcw-quote-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .tcw-quote-spread {
   display: inline-flex;
@@ -3616,6 +3708,20 @@
 .tcw-quote-spread[hidden] { display: none; }
 /* A narrow widget has room for the two prices, not for what is between them. */
 .tcw-root[data-tcw-narrow] .tcw-quote-spread { display: none; }
+/* Instant orders: a press sends, so the buttons are filled, and the quantity it sends is between them, as tall as they are. */
+.tcw-quote-buttons[data-instant] .tcw-quote-btn { background: var(--tcw-side); color: var(--tcw-bg); }
+.tcw-quote-buttons[data-instant] .tcw-quote-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--tcw-side) 84%, var(--tcw-text)); }
+.tcw-quote-buttons[aria-busy='true'] .tcw-quote-btn { cursor: progress; }
+.tcw-quote-quantity { pointer-events: auto; flex: none; display: flex; }
+.tcw-quote-quantity[hidden] { display: none; }
+.tcw-quote-quantity .tcw-stepper { height: auto; min-height: 24px; }
+.tcw-quote-quantity .tcw-stepper .tcw-indi-input { width: 56px; padding-inline: var(--tcw-space-2); font-size: inherit; }
+.tcw-quote-quantity .tcw-stepper-btn { width: 24px; }
+.tcw-quote-quantity[data-invalid] .tcw-stepper { border-color: var(--tcw-red); }
+/* Inside the field: the strip cuts what is drawn outside it. */
+.tcw-quote-quantity .tcw-stepper:focus-within { box-shadow: inset var(--tcw-ring); }
+/* A narrow widget has room for the quantity, typed, not for its − and +. */
+.tcw-root[data-tcw-narrow] .tcw-quote-quantity .tcw-stepper-btn { display: none; }
 @media (forced-colors: active) {
   .tcw-quote-btn { border-color: ButtonText; }
   .tcw-quote-btn:focus-visible { outline: 2px solid Highlight; }
@@ -3686,13 +3792,15 @@
   .tcw-bracket-confirm:focus-visible { outline: 2px solid Highlight; }
 }
 
-/* === Drawing style + templates popover === */
+/* === Drawing style + templates popover ===
+ * It stays open beside the tools, so a tool group's list (30) opens over it: at 40 it covered the
+ * list's last rows. Over the toolbar and a grid's ring (20, 21). */
 
 .tcw-style-panel {
   position: absolute;
   bottom: 12px;
   inset-inline-start: var(--tcw-panel-left);
-  z-index: 40;
+  z-index: 29;
   width: 220px;
   display: flex;
   flex-direction: column;
@@ -4619,6 +4727,8 @@
   outline: none;
   box-shadow: var(--tcw-ring);
 }
+/* The tabs scroll sideways, which cuts what is drawn outside them: the ring is drawn inside the tab. */
+.tcw-account-tab:focus-visible { box-shadow: inset var(--tcw-ring); }
 .tcw-account-body {
   flex: 1;
   min-height: 0;
@@ -5108,7 +5218,9 @@
   inset: 0;
   border: 1px solid var(--tcw-accent);
   pointer-events: none;
-  z-index: 5;
+  /* Over the chart's own bars (its toolbar is at 20, with a ground that hid the ring's top side and the
+     start of the two beside it) and under what opens over them: a flyout at 30, a menu, a dialog. */
+  z-index: 21;
 }
 /* The arrangement button: the one in use, and the picker it opens. */
 .tcw-grid-layout-btn {
@@ -5215,10 +5327,13 @@
   .tcw-pane-btn::after { inset: 0 0 -16px -14px; }
 }
 
-/* --- Typed interval --- */
+/* --- Typed interval ---
+ * What is being typed holds the keyboard, so it shows over all that floats on the chart: the dock's
+ * pages as a sheet in a narrow widget (38 to 40), which cut it off, a note and the bracket's bar
+ * (40, 45). Under a menu (50). */
 .tcw-interval-input {
   position: absolute;
-  z-index: 20;
+  z-index: 46;
   left: 50%;
   top: 40%;
   transform: translate(-50%, -50%);
@@ -6156,6 +6271,22 @@
   /* A stepper's buttons and its field are inside its border: a finger's height of them, not of it. */
   .tcw-stepper {
     min-height: calc(var(--tcw-hit-finger) + 2 * var(--tcw-border-w));
+  }
+
+  /* The − and + between Sell and Buy are drawn narrow for a pointer: a finger's width of them here. */
+  .tcw-quote-quantity .tcw-stepper-btn {
+    width: var(--tcw-hit-finger);
+  }
+
+  /* The intervals in one track are drawn 3 px inside it: on a tablet, where they keep that
+     drawing, a press takes a finger's height of each, into the track's own padding. */
+  .tcw-root[data-tcw-intervals='segmented'] > .tcw-toolbar > .tcw-tf-group .tcw-btn {
+    position: relative;
+  }
+  .tcw-root[data-tcw-intervals='segmented'] > .tcw-toolbar > .tcw-tf-group .tcw-btn::after {
+    content: '';
+    position: absolute;
+    inset: min(0px, calc((100% - var(--tcw-hit-finger)) / 2)) 0;
   }
 
   /* A switch keeps its drawing: a press takes a finger's height of it, above and below. */

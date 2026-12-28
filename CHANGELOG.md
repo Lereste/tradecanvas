@@ -2,6 +2,91 @@
 
 ## Unreleased
 
+### Added
+
+- **A fill has an id, and is kept once** (`@tradecanvas/chart`): `FillEvent.id` is the fill's own id as the broker gives it (a trade or an execution id). A fill that comes again with an id the account was told already, of the same `symbol`, is that fill, not another: it is left out, by an execution adapter's `fill` and by `chart.addFill` alike, so one read from the broker's history after its stream told of it is marked, logged and counted in the realised P&L once, and no second `executionFill` follows it. What a stream leaves out can now be read from the history and given to `addFill`. A fill that names no id is a fill of its own, as every fill was.
+- **A fill the exchange made to restate a position is told apart** (`@tradecanvas/chart`, `@tradecanvas/core`): `reason: 'adjustment'` is for the fills an exchange makes of its own after a stock split or a reverse split, one closing the position at its old size and one opening it at the new. They are kept with the fills and logged; the widget's History and Log name them "Adjustment" (in its 30 languages), where a reason the widget did not know read "Order", a trade the trader never made; and the chart puts no mark on their bars. `FillReason` has one member more: a map written over every reason needs an entry for it.
+- **An order's price, written whole** (`@tradecanvas/chart`): `chart.formatOrderPrice(price)` writes a price an order rests at, or a fill was at, as the chart does: `formatPrice`, but for one with a decimal or two more than the scale's, written as it is. It is for a list of orders of your own; the chart and the widget use it themselves (below).
+- **The band an exchange takes limit orders in** (`@tradecanvas/chart`, `@tradecanvas/core`, `@tradecanvas/commons`): a futures exchange takes a buy limit at a price or under and a sell limit at a price or over, both counted from the mark price and sent with its ticker. `chart.setOrderPriceBand({ maxBuy, minSell })` takes them (one side alone too, `null` takes them away), `getOrderPriceBand()` reads them back and `orderPriceBandChange` tells each change, each side as a price an order may be at (on the market's grid, from inside); the band is the symbol's, and another symbol starts with none.
+  - A limit order dragged on the chart stops at its side's price, a stop-limit's limit with it; a stop order's own price, where it wakes, is not held. With a ceiling and a floor for the day too, an order is held by whichever is nearer.
+  - `ChartWidget`'s order ticket shows both over its price, a press on one being the order's price, and names a limit past its side's before the order goes. It follows the band as it moves without being drawn anew: what is typed and what a broker said stay. A limit asked for from the chart's menu or the depth ladder past its side's is not sent, with a note.
+  - The order draft, a bracket's entry and the headless chart's own right-click menu are held by the day's limits alone, as before.
+  - In the engine, `TradingManager.setOrderPriceBounds` asks for an order's bounds with the order's side and type, and bounds may be open on a side (`-Infinity` for a floor, `Infinity` for a ceiling); `boundsOnGrid` is exported.
+
+### Fixed
+
+- **A price step that changes while the chart runs** (`@tradecanvas/chart`, `@tradecanvas/core`): an exchange changes a contract's price step with orders resting on the step before. Given the symbol's details again (`setSymbolInfo`, or a feed's `symbolInfo` event), the chart followed in its grid and its scale, and three things did not:
+  - A symbol that gives a `minTick` and no `pricePrecision` had its prices written in the decimals of the range on view, fewer than its step's: a grid of 0.000001 written in four decimals. The step gives the decimals now, where neither the symbol nor `setMarket` sets a precision. That is every price the chart writes, as a `pricePrecision` would be: the scale, the legend, the tags, an average entry and an indicator's value in the price's units. A step of 1 or 5 writes none: give a `pricePrecision` where more are wanted.
+  - Where the step grew, an order placed before rests off the new grid, and was written at a price it is not at (0.241375 as 0.24138) on its tag beside the price axis and in the widget's account panel. Its tag, its row, and a fill's row in History and the Log write it whole.
+  - The widget's account panel kept the old decimals in its rows until a bar or an order came. It writes them again when the symbol's details or the market change, and so are the alerts list and the data window when the market does.
+  - The widget's order ticket checked a price against a market's steps (`setMarket`) and not against the symbol's own (`minTick`), which the chart snaps a price to: a price typed off it went out as it was. The ticket names it now ("Prices go in the market's price steps"), also for a price left in an open ticket when the step changes. What a broker said of a refused order stays in the ticket while the symbol's details come again.
+  - A price step of 1e-10 or less was read as having no decimals (`stepDecimals`), so `roundPrice` gave 0 for every price of such a symbol. It has the decimals of its first digit now, twelve at most.
+- **What is wrong with an order, out of sight in the dock** (`@tradecanvas/chart`): with the order ticket in a dock shorter than its form (a laptop with the account panel open), the line that says why the order cannot be placed sat beneath the ticket's foot, a scroll away, and the button read as broken. It stays in sight over the foot.
+
+## 3.18.0 (2026-12-27)
+
+### Added
+
+- **Instant orders from Sell and Buy on the chart** (`@tradecanvas/chart`): with instant orders on, a quantity field takes the spread's place between the widget's Sell and Buy buttons and a press on either asks for an order at the market for that quantity, where it otherwise opens the order ticket; the buttons are filled while they do. They are off until asked for: the `instantOrders` option starts with them on, the trader turns them on and off in the toolbar's Trade menu, and `widget.setInstantOrders(on)` and `isInstantOrders()` do from code. The order is confirmed first like any trade one press would make, so it takes `confirmOrders: false` as well for one press to send it. It is held back as the ticket's market order is, with a note that says why: with no live price, while trading is halted, without a quantity or off the market's lot, and where the broker's rules take no order at the market (where they do, it goes by the exchange's name). The quantity starts on the market's lot, moves by it and starts over with the symbol. After an order goes the buttons take no press until the broker answers and for half a second at least, so a double press is one order; with no answer in ten seconds they say to check the orders first. The widget does not keep the choice between visits: `onInstantOrdersChange` tells the app when it changes. A new switch, `instantOrders`, takes the entry away and keeps them off.
+
+### Changed
+
+- **Less work as the crosshair is followed** (`@tradecanvas/chart`): with a broker connected, the Sell and Buy buttons on the chart were measured from the page each time the legend was drawn, which laid the page out again in the middle of every frame; their height is kept, and followed when it changes. The Data Window keeps its rows and writes the figures that changed, where it built every row again at each move. The screen's pointer is asked for once, and a stream's tick reads nothing back from the page for the chart's spoken summary. On a 1600×900 widget with eight indicators and the Data Window open, the pointer moved for six seconds kept the page busy 1.7 to 1.9 s where it was 2.2 s (Chrome, a desktop; `benchmarks/2026-12-26.md`).
+
+### Fixed
+
+- **A bar whose prices are not numbers is no bar, and `setData` says what it left out** (`@tradecanvas/chart`): prices given as text (`"101.5"`, as a feed's JSON often has them) or as `null` passed for prices. The bars loaded (`getData()` gave them back, the legend showed their values) and no chart type drew them: a plot with no bars and no price axis. They are left out now, by `setData`, `appendBar`, `updateBar` and every other write, like a bar with a price that is `NaN`, so `chart.getData().length` tells what the chart has. And an empty chart no longer says nothing: when `setData` leaves bars out it writes one line to the console with how many of how many, and what a bar needs. Convert a feed's text to numbers (`Number(text)`) before the bars are given.
+
+- **A number between a − and a + is one field in every look** (`@tradecanvas/chart`): in Modern, Print, Studio, Terminal, Capsule and Desk the figure of a stepper (the order ticket's quantity and prices, the bracket bar's quantity, the quantity between Sell and Buy) kept an edge, a corner and a focus line of its own inside the stepper's: a box in a box, and two lines round it in focus. It has the stepper's alone now, as in Graphite, where its ground no longer has corners of its own either.
+
+- **The intervals in one track take a finger's press on a tablet** (`@tradecanvas/chart`): with `ui.intervals: 'segmented'` (Studio, Capsule) the interval buttons are drawn 26 px high inside their track, and that was all a finger had of them on a tablet. A press takes 32 px of each now, into the track's own padding; their drawing is the same.
+
+- **A grid's active chart is ringed on all four sides** (`@tradecanvas/chart`): in a `ChartWidgetGrid` of several charts, the ring round the one in use was drawn under that chart's own toolbar, whose ground hid its top side and the start of the two beside it, so only the bottom and most of the sides showed. It is drawn over the chart's bars now, and under what opens over them (a menu, a dialog), in every look and both themes.
+
+- **Enter places a bracket only on the chart in use** (`@tradecanvas/chart`, `@tradecanvas/core`): Enter typed in a text field elsewhere on the page placed the bracket being drawn, one Enter placed the brackets of every chart drawing one, and Enter on the bracket bar's Cancel, or on its − and + buttons, placed the order too. Now a text field keeps its Enter, of several charts placing a bracket only the one in use takes it (the one holding focus, else pressed last, else the one whose bracket was started last; none when none of them is), and Enter on one of the bar's buttons presses that button.
+
+- **Synced drawings are not lost when a chart joins a symbol** (`@tradecanvas/chart`): in a `ChartWidgetGrid` with Drawings synced, a chart that came to show a symbol another chart already showed (added by a larger layout, changed to that symbol, or brought back) took part with its own drawings, and the first drawing made on either wiped the other's. The charts of a symbol now put their drawings together when one joins, as they did only when the sync was switched on, and an edit on one leaves the others the drawings the sync never gave them (read from a layout kept for the symbol): only what was removed on it is removed from them.
+
+- **A grid's shortcuts go to its active chart** (`@tradecanvas/chart`, `@tradecanvas/core`): after a press on the grid's own bar no chart took the widget's shortcuts; before any chart was pressed they went to the first chart, not the active one; and a chart added by a larger layout never took them by focus. The drawing shortcuts (undo, redo, delete, copy, paste) followed the plot pressed last, so a press on another chart's toolbar left them on the first: they now follow the chart whose widget was pressed, and the chart a grid makes active.
+
+- **Charts a grid adds later open in its theme** (`@tradecanvas/chart`): after `grid.setTheme()`, or a switch between dark and light on one chart, a chart added by a larger layout opened in the theme the grid was created with. And that switch gave the other charts the built-in dark or light theme in place of the host's own `Theme`: each now keeps its own.
+
+- **A saved layout of fewer charts opens alone** (`@tradecanvas/chart`): a grid that opened a layout of two charts over one of four kept the other two put away, and a later larger layout brought them back in place of new charts.
+
+- **Time sync from a chart that draws bars of its own** (`@tradecanvas/chart`): a grid's Time sync led by a Renko, Kagi, Point & Figure or Range chart sent the others the times of its source bars at the drawn bars' places, far from what was on screen. It sends the times on screen.
+
+- **A grid's charts keep a symbol's layout each** (`@tradecanvas/chart`): with `persistLayouts` in a grid's `widget` options every chart wrote a symbol's indicators and drawings under one key, so two charts on a symbol wrote over each other's. Each chart after the first keeps them under a prefix of its own (`tcw:layout:1:`…) and reads the shared one until it has kept something, so nothing kept before is lost. New `persistLayouts.readFrom` names a prefix to read from the same way for a widget moved to another `keyPrefix`.
+
+- **A grid taken off the page gives no picture** (`@tradecanvas/chart`): `toCanvas`, `screenshotDataURL`, `screenshotBlob`, `print` and `toPdf` of a destroyed `ChartWidgetGrid` return null (false for `print`) where they threw.
+
+- **A tall menu stays inside the window** (`@tradecanvas/chart`): a menu as tall as the room beside its button (the interval list, the chart types in a short window) passed the window's edge by its own padding and border, cutting its first line.
+
+- **The drawing toolbar's choices open inside the chart** (`@tradecanvas/chart`): the colours, widths and line styles of a selected drawing's toolbar always opened under the toolbar from their button, and were cut at the bottom or the right of a narrow chart or a grid's cell. They open above the toolbar when there is no room under it, and are moved in from the edge.
+
+- **A toast shows over the bar of a bracket being placed** (`@tradecanvas/chart`): the two stood in one place with the bar on top, so what the widget said while a bracket was in hand (an order refused, the day's limits) was behind it. The toast stands above the bar.
+
+- **The docked watchlist's column names stay in sight** (`@tradecanvas/chart`): in the dock, the names held at the top as the rows scroll went behind the page's header once the list was scrolled. They stay under it.
+
+- **Dialogs and menus show when a part of the page round the widget is fullscreen** (`@tradecanvas/chart`): with the host's own panel, or a grid of charts, put in fullscreen, the widget's settings, symbol search, menus and every other dialog opened on the page's body, outside what was shown, unseen. They open inside the element that fills the screen, as they did only when that element was the widget itself. And a grid asked to save (Ctrl+S) an unnamed layout while one of its charts is fullscreen leaves the fullscreen first: the name was asked behind the chart.
+
+- **A symbol or an interval picked while a grid opens a layout reaches its linked charts** (`@tradecanvas/chart`): a grid passes nothing on while each chart takes its part of a layout, so a symbol or an interval changed on one chart in that time stayed on that chart, and charts linked by symbol or interval showed different ones. Once the layout has opened, the others follow the chart that was changed.
+
+- **An interval being typed shows over the dock's sheet** (`@tradecanvas/chart`): in a narrow widget, where the dock's pages open as a sheet over the chart, the box an interval is typed in opened under the sheet, cut off or unseen while it still took the keys.
+
+- **A tool group's list opens over the drawing style panel** (`@tradecanvas/chart`): with the style panel open beside the tools, the last rows of a tool group's list were under it.
+
+- **Tooltips show over dialogs and menus** (`@tradecanvas/chart`): the tooltip of a control in the layouts dialog, the order ticket or a menu was drawn under them.
+
+- **Whole focus rings** (`@tradecanvas/chart`): the keyboard's focus ring was cut on the account panel's tabs, the watchlist's sort buttons, the Buy and Sell quote buttons, the symbol search's kind tabs on a phone, and the first indicator under a heading of the indicators dialog; there the row gone to with the arrow keys could also stop under the heading.
+
+## 3.17.1 (2026-12-21)
+
+### Fixed
+
+- **A compare line's name stays inside the plot** (`@tradecanvas/core`): where its line ends under the price axis (its last bar on screen partly past the plot), or by the plot's left edge, the name is moved in, where the axis cut its last letters ("ETHUS…") or the left scale its mark.
+
+## 3.17.0 (2026-12-20)
+
 ### Changed
 
 - **The left price scale is dragged and right-clicked on its own** (`@tradecanvas/chart`, `@tradecanvas/core`, `@tradecanvas/commons`): while the left scale reads lines of its own (compare lines, overlays on it), a drag on it stretches it and leaves the price scale as it is, where it did nothing; a double-click on it, or the new `chart.resetLeftPriceScale()`, fits it again. The stretch stays while its lines scroll off screen and back; other lines on it start as fit. A right-click there gives `chartContextMenu` the area `'priceAxis'` with `side: 'left'` and no price, where it gave the chart's price at that height, and `ChartWidget` opens the left scale's own menu: its reset, where the compare lines go (by their prices, all on the left scale or all on the price scale, offered on the price axis's menu too) and the settings, in place of the price scale's menu with an alert at a price of the chart's. In core, `AxisScaleCallback` and the axis double-click are given where the drag or click was, `IndicatorEngine.getLatestOverlayValues` takes `otherSymbolsOnly`, and `AxisStrips.left.scales` is true when the strip scales its own range.
@@ -10,7 +95,27 @@
 
 ### Fixed
 
-- **A replay is no longer shown as live** (`@tradecanvas/chart`): the status bar says "Replay" with a square dot of its own while a replay runs, where it kept the green live dot, and goes back to the feed's state when it ends.
+- **The account panel writes another symbol's prices in its decimals** (`@tradecanvas/chart`): a position, an order, a fill or a log entry of another symbol than the chart's is written in that symbol's own decimals where its information has them, else in as many as its prices have, where the chart's decimals wrote a coin's 0.00000382 as 0.00 on a BTCUSDT chart.
+
+- **Alt+S saves the chart as an image** (`@tradecanvas/chart`): at once, where the camera's menu takes two presses; written beside Save image in that menu, in the command palette and on the shortcut sheet. Its switch is `hotkeys.screenshot`.
+
+- **Reset chart view goes back to the view the chart opened on** (`@tradecanvas/chart`, `@tradecanvas/core`): Alt+R and the menu's Reset chart view show the newest bars at the width the chart opened with, the price fitted, where they zoomed out to every bar loaded (weeks of 5-minute bars on a feed that loads back). The new `chart.resetTimeScale()` does it on a `Chart`; `fitContent()` still shows every bar. In core, `Viewport.getOpeningSlot()` gives the bar width a chart opens at.
+
+- **The order book and the volume profile leave the newest candles in view** (`@tradecanvas/core`): on a plot under 480 px wide the order book's lane takes a fifth of it, where it took a third, and with the book on, the volume profile and the book together take at most a third of the plot, where on a phone they covered about 40% of it and the candles under them.
+
+- **No label is half covered on the axes** (`@tradecanvas/chart`, `@tradecanvas/core`): a time label the crosshair's time tag, a drawing's time tag or the time zone's tag would half cover is cleared under it (a stray "15", the "7" of "UTC+7"); a pane's scale writes no label that would run over the pane's border (RSI's "0", a correlation's "−1.0"); and the widget's notes ("Comparing ETHUSDT") stand over the plot, clear of the time axis.
+
+- **The camera says what it did, and offers the other ways** (`@tradecanvas/chart`): the toolbar's camera opens a menu to save the chart as an image, copy it, print it or save it as a PDF, where it saved `chart.png` at once and said nothing. The image is named after the chart's symbol and interval (`BTCUSDT-5m.png`), and a note says it was saved, or that it could not be; the command palette's Screenshot does the same.
+
+- **The replay's dot is a play mark** (`@tradecanvas/chart`): it was a square, which read as "stop" and was near black in the Graphite light look.
+
+- **The watchlist's names and figures hold still** (`@tradecanvas/chart`): a name with no room for its quote drops the quote whole, and so does every row of that quote ("DOGE" and "NEAR", where one showed "DOGE/US…" and its neighbours kept theirs). A price with no decimals of its own is written in the decimals its feed sends, the most seen and two at the least (60.21 and 50.00, where it showed 60.2100), and each figure's column stays as wide as the widest it has shown, so the columns no longer jump as prices tick. The Chg% column's name is a button that sorts the rows by their change: most first, least first, then the list's own order. While the rows are sorted they cannot be dragged or moved with Alt+arrow.
+
+- **The watchlist's + says what it does** (`@tradecanvas/chart`): it opens a dialog titled "Add symbol" that ticks the symbols already in the list, where it said "Symbol search" and ticked the chart's symbol.
+
+- **The symbol sheets on a phone, and logos on the dark look** (`@tradecanvas/chart`): on a phone the kinds' tabs of the symbol search and the compare dialog have a row of their own, where the exchanges' list covered the last ones. On the dark look a logo is round, on a light disc, where a logo drawn dark (XRP, NEAR, APT) faded into the row.
+
+- **A replay is no longer shown as live** (`@tradecanvas/chart`): the status bar says "Replay" with a play mark of its own while a replay runs, where it kept the green live dot, and goes back to the feed's state when it ends.
 
 - **A toolbar switch that is on looks on** (`@tradecanvas/chart`): an icon button of the toolbar that is on (a panel open, a host's `toggle` button set active) is filled as the sidebar's tool that is on, where it looked as one that is off.
 
