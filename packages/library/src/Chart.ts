@@ -52,9 +52,10 @@ import type {
 import { restingPriceDecimals, isValidTimeZone, sessionMinute, symbolTimeZone, tradingDayStart, LayerType, setLocale as setGlobalLocale, computePriceLimits, readSessionPhase, createMarketTheme, priceStepAt, PRICE_AXIS_WIDTH, autoPricePrecision, formatPrice, stepDecimals, priceFormatterFor, fractionTick, priceDecimals } from '@tradecanvas/commons';
 import { CHART_SPACING } from '@tradecanvas/commons';
 import type { BarLayout, ChartDensity, ChartImageOptions, ChartPdfOptions, ChartPrintOptions, ChartSpacing, ChartTypeOptions, DataUpdatePayload, FontConfig, IndicatorId, IndicatorParamsFor, PriceFormatter, PriceFraction, ShapeConfig, TimeFormatter } from '@tradecanvas/commons';
-import type { ResolvedLayout, ChartStyleKey, ChartStyleOverrides, ChartStyleOverridesPatch, IndicatorIntervals, IndicatorStyleConfig, PaneStyle, ResolvedChartStyle, StyleLayer } from '@tradecanvas/commons';
-import { readChartTypeOptions, tickBarCount, barTimeUnit, readChartStyleOverrides, readIndicatorPlotStyles, readPaneStyle } from '@tradecanvas/commons';
-import { PriceLines, type BidAsk, SymbolSeriesStore, CompareSymbolIndicator, CompareSymbolPaneIndicator, SpreadIndicator, CorrelationCoefficientIndicator, CorrelationLogIndicator, axisTimes, HiLoRenderer, PointAndFigureRenderer, isPriceLevelAlert, loadWebGL, gpuContextsLeft, whenGpuContextFree, idleCssCursor, isCrosshairCursor } from '@tradecanvas/core';
+import type { ResolvedLayout, DividerRect, ChartStyleKey, ChartStyleOverrides, ChartStyleOverridesPatch, IndicatorIntervals, IndicatorStyleConfig, PaneStyle, ResolvedChartStyle, StyleLayer } from '@tradecanvas/commons';
+import { readChartTypeOptions, tickBarCount, barTimeUnit, timeInSeriesUnit, readChartStyleOverrides, readIndicatorPlotStyles, readPaneStyle } from '@tradecanvas/commons';
+import { ImageStore, PriceLines, type BidAsk, SymbolSeriesStore, CompareSymbolIndicator, CompareSymbolPaneIndicator, SpreadIndicator, CorrelationCoefficientIndicator, CorrelationLogIndicator, axisTimes, HiLoRenderer, PointAndFigureRenderer, isPriceLevelAlert, loadWebGL, gpuContextsLeft, whenGpuContextFree, idleCssCursor, isCrosshairCursor } from '@tradecanvas/core';
+import { prefersReducedMotion } from '@tradecanvas/core';
 import type { BoundedOrder, GpuRenderer, IndicatorReplaced, PriceBounds, RendererMode } from '@tradecanvas/core';
 import { boundsOnGrid } from '@tradecanvas/core';
 import { canCopyImage, canvasBlob, canvasDataURL, canvasReadable, canvasesToPdf, copyImage, downloadImage, imageFileName, imageRatio, picturePixels, pictureSize, printCanvas } from '@tradecanvas/core';
@@ -126,6 +127,7 @@ import {
   ChartStateManager,
   UndoRedoManager,
   Animator,
+  Easing,
   KeyboardHandler,
   CrosshairTooltip,
   PinnedTooltip,
@@ -224,6 +226,11 @@ const ID_RADIX = 36;
 const ID_MARK_LENGTH = 6;
 /** Fewest bars ahead of the view that trigger the next history page. */
 const HISTORY_AHEAD_MIN_BARS = 20;
+
+/** The glide to the newest bar (`scrollToEnd({ animate: true })`): its name with the animator, how long it takes, and the most it goes through, in plots of bars. */
+const END_GLIDE = 'endGlide';
+const END_GLIDE_MS = 400;
+const END_GLIDE_PLOTS = 1.5;
 
 /** Narrowest box (px) the zoom-area tool zooms into. */
 const MIN_ZOOM_BOX_PX = 8;
@@ -359,6 +366,12 @@ export class Chart {
   private lastEmittedPriceRange: { min: number; max: number } | null = null;
   private lastEmittedBarWidth: number | null = null;
   private chartLegend: ChartLegend;
+  /** The legend's logo as `setSymbolLogo` gave it (null: none); undefined, the widget's, or the one the symbol's details give. */
+  private ownLogo: string | null | undefined;
+  /** The logo the chart's widget knows for the symbol (null: none); undefined with no widget, or before it has said. */
+  private widgetLogo: string | null | undefined;
+  /** Loads the legend's logo: the title line is drawn again when it has come. */
+  private readonly legendLogos = new ImageStore(() => this.showSymbolLogo());
   /** What a host lays under the legend (`setLegendStack`), for drawing labels to keep clear of. */
   private legendStack: { width: number; height: number } | null = null;
   private watermark: Watermark;
@@ -548,6 +561,8 @@ export class Chart {
   /** A fraction format's smallest step (a 32nd), or null. */
   private priceUnit: number | null = null;
   private paneTitles = true;
+  /** Resizes panes by their dividers, and knows which divider is under the pointer. */
+  private paneResize: PaneResizeHandler | null = null;
   /** When the price scale is fitted to the bars, and to what. */
   private readonly priceFit: PriceFit;
   /** How much room the chart leaves around its bars (`options.density`, `setDensity`). */
@@ -595,6 +610,7 @@ export class Chart {
     this.options = { ...options, chartType: options.chartType ?? 'candlestick' };
     this.numberLocale = options.numberLocale ?? 'en-US';
     this.priceFit = new PriceFit(options.autoScale !== false);
+    this.priceFit.setPriceOnly(options.scalePriceOnly === true);
     this.density = options.density === 'compact' ? 'compact' : 'comfortable';
     const spacing = CHART_SPACING[this.density];
     this.priceFit.setSpacing(spacing);
@@ -808,6 +824,7 @@ export class Chart {
 
     // Rendering
     this.engine = new RenderEngine(container, options.maxPixelRatio);
+    if (options.entrance === true) this.engine.setEntrance(true);
     const size = this.engine.dprManager.getContainerSize();
     this.viewport = new Viewport(
       size.width,
@@ -869,7 +886,8 @@ export class Chart {
     }
     if (isCrosshairCursor(options.crosshair?.cursor)) this.crosshairHandler.setCursor(options.crosshair.cursor);
     // An order's line dragged to a price writes that price itself: the crosshair's would sit a few pixels from it.
-    this.crosshairHandler.setPriceHeld(() => this.tradingManager.isDraggingLine());
+    // Over a tag it would strike through the words, which have the price.
+    this.crosshairHandler.setPriceHeld((at) => this.tradingManager.isDraggingLine() || this.tradingManager.isOverTag(at));
     // The price it writes is the market's there: what the "+" beside it, or a right-click, places at.
     this.crosshairHandler.setPriceRounding((price) => this.roundPrice(price));
     // Where the theme says so, the price under the pointer says how far it is from the last.
@@ -1177,6 +1195,7 @@ export class Chart {
             this.updateViewportAndRender();
           },
           () => {
+            this.animator.cancel(END_GLIDE);
             verticalGate.reset();
             const data = this.getDisplayData();
             this.percentBaseline.hold(data, this.percentBaseline.indexIn(data, this.viewport.getState().visibleRange.from));
@@ -1208,8 +1227,9 @@ export class Chart {
 
       // Axis drag-scaling:
       //   drag price axis  → scalePriceRange(factor), disables autoScale
+      //   wheel over it    → the same, a notch as a short drag
       //   drag time axis   → zoom around chart center
-      //   dblclick axis    → reset (price: re-enable autoScale; time: fitContent)
+      //   dblclick axis    → reset (price: re-enable autoScale; time: the bars as the chart opened)
       const axisDrag = new AxisDragHandler(
         (factor, from) => {
           if (this.onOwnLeftScale(from)) {
@@ -1242,7 +1262,7 @@ export class Chart {
             this.priceFit.resume();
             this.updateViewportAndRender();
           } else {
-            this.fitContent();
+            this.resetTimeScale();
           }
         },
       );
@@ -1300,8 +1320,11 @@ export class Chart {
     paneResize.configure(
       () => this.getResolvedLayout(),
       (panelId, size) => this.dragPanelTo(panelId, size),
+      // The divider under the pointer, or dragged, is drawn lit.
+      () => this.scheduleRender(),
     );
     this.interactionManager.setPaneResizeHandler(paneResize);
+    this.paneResize = paneResize;
     // Alt-click pins the OHLC tooltip at the bar under the cursor. Hitting
     // it a second time on the same bar unpins.
     this.interactionManager.setAltClickHandler((pos) => {
@@ -1592,7 +1615,7 @@ export class Chart {
    */
   private mergeSnapshot(bars: OHLCBar[]): void {
     // The viewport learns the new length when it is fitted, below.
-    const follow = this.viewport.isAtEnd();
+    const follow = this.viewport.followDistance() ?? false;
     if (!this.series.mergeSnapshot(bars)) {
       this.setData(bars);
       return;
@@ -1701,11 +1724,19 @@ export class Chart {
     this.showNewBar(write.before, bar);
   }
 
+  /**
+   * Where the view goes as bars come, for `updateViewportAndRender`: as far
+   * from its rest as it is while the newest bar is on view, so that bar stays
+   * where it is on screen; false among older bars, and with auto-scroll off,
+   * where the bars on view stay where they are. Read before the bars land.
+   */
+  private followed(): number | false {
+    return this.autoScrollOnNewBar ? this.viewport.followDistance() ?? false : false;
+  }
+
   /** A bar the host gave onto the bars shown: a new one, or the last again. */
   private showNewBar(before: number, bar: OHLCBar): void {
-    // Follow the live edge only if the view is already there — browsing
-    // history shouldn't be yanked back to the end on every new bar.
-    const follow = this.autoScrollOnNewBar && this.viewport.isAtEnd();
+    const follow = this.followed();
     const data = this.series.bars();
     this.crosshairHandler.setData(data);
     // Re-finalise the bar that just closed (its last tick may differ from the
@@ -1738,8 +1769,7 @@ export class Chart {
       if (!write.aside) this.scheduleRender();
       return;
     }
-    // As `appendBar`: the live edge only while the view is there and auto-scroll is on.
-    const follow = this.autoScrollOnNewBar && this.viewport.isAtEnd();
+    const follow = this.followed();
     const before = write.before;
     const data = this.series.bars();
     this.recalcIndicatorsFrom(data, before - 1);
@@ -3163,16 +3193,18 @@ export class Chart {
   }
 
   /**
-   * An arrow key with drawings selected: move them a bar across or a pixel
-   * up or down (Shift: ten), one undo step for a run of presses. False when
-   * it is not an arrow, or nothing selected can move.
+   * An arrow key with drawings selected: move them a bar across, or up or
+   * down by the price step (`getPriceStep`: as many steps as come nearest a
+   * pixel, one at least; a pixel on a pane of indicators). Shift: ten. One
+   * undo step for a run of presses. False when it is not an arrow, or
+   * nothing selected can move.
    */
   private nudgeSelectedDrawings(e: KeyboardEvent): boolean {
     const step = NUDGE_KEYS[e.key];
     if (!step || !this.features.drawings || e.ctrlKey || e.metaKey || e.altKey) return false;
     const times = e.shiftKey ? NUDGE_SHIFT_STEPS : 1;
     const viewport = { ...this.viewport.getState(), data: this.getDisplayData() };
-    return this.drawingManager.nudge(step[0] * times, step[1] * times, viewport);
+    return this.drawingManager.nudge(step[0] * times, step[1] * times, viewport, (price) => this.getPriceStep(price));
   }
 
   /**
@@ -3736,6 +3768,8 @@ export class Chart {
     if (symbol !== this.tradedSymbol && this.tradedSymbol !== '') this.setSessionPhase(null);
     // And the band orders are taken in, which is counted from that symbol's mark price.
     if (symbol !== this.tradedSymbol && this.tradedSymbol !== '') this.setOrderPriceBand(null);
+    // And a logo set by hand; one set while the bars had no name is this symbol's.
+    if (symbol !== this.tradedSymbol && this.tradedSymbol !== '') this.letGoOfOwnLogo();
     this.showTradingOf(symbol);
     this.tellIndicatorsSymbol(true);
   }
@@ -4183,7 +4217,7 @@ export class Chart {
       this.replaySession.price = { price };
     } else {
       // Also update standalone price line (visible even without trading feature)
-      this.currentPriceLine.setPrice(price);
+      this.showLivePrice(price);
       this.scheduleRender();
     }
   }
@@ -4200,7 +4234,29 @@ export class Chart {
   private takeLivePrice(price: number): void {
     this.followLivePrice(price);
     if (this.replaySession) this.replaySession.price = { price };
-    else this.currentPriceLine.setPrice(price);
+    else this.showLivePrice(price);
+  }
+
+  /**
+   * The price line at a price from the host's own feed. The newest bar's
+   * close given again (a host that sends its bars and its price) is that
+   * bar's, in its colour; any other is a price no bar shown closed at.
+   */
+  private showLivePrice(price: number): void {
+    const bars = this.series.bars();
+    if (bars.length > 0 && bars[bars.length - 1].close === price) this.currentPriceLine.setPrice(price);
+    else this.currentPriceLine.setPriceOffBars(price);
+  }
+
+  /**
+   * The divider to draw lit: the one under the pointer or being dragged, where
+   * the layout has it. None in a picture at another size, which has no
+   * pointer over it, as it has no crosshair.
+   */
+  private litDivider(): DividerRect | null {
+    const id = this.picturing ? null : this.paneResize?.litDivider();
+    if (!id) return null;
+    return this.getResolvedLayout().dividers.find((d) => d.panelId === id) ?? null;
   }
 
   /** `dataUpdate` for the bars: the series is `length` bars now. */
@@ -4325,7 +4381,7 @@ export class Chart {
       // Its final close is a live price the stream's priceChange doesn't send.
       if (write.to === 'aside') this.followLivePrice(bar.close);
       if (write.to !== 'shown') return;
-      const follow = this.autoScrollOnNewBar && this.viewport.isAtEnd();
+      const follow = this.followed();
       const before = write.before;
       const data = this.series.bars();
       this.crosshairHandler.setData(data);
@@ -4455,9 +4511,11 @@ export class Chart {
     this.tellIndicatorsSymbol(false);
     this.tickStream = tickBarCount(timeframe) !== null;
     this.applyTimeSpacing();
-    // The legend's title line names them (a name set with setSymbolName stands until the symbol changes).
-    if (symbol !== previousSymbol) this.chartLegend.setSymbol(symbol);
+    // The legend's title line names them (a name set with setSymbolName stands until the symbol changes, as a logo does).
     if (symbol !== previousSymbol) {
+      this.chartLegend.setSymbol(symbol);
+      this.ownLogo = undefined;
+      this.showSymbolLogo();
       this.announcedSymbol = symbol;
       // The phase said was the other symbol's: this one's is not known until the host says it. Taken
       // back first, so what follows symbolChange reads none.
@@ -5051,18 +5109,19 @@ export class Chart {
     return this.streamManager?.getConnectionInfo() ?? { state: 'disconnected' };
   }
 
-  /** Follow new bars to the right edge while the view is there (on by default); off keeps the view still. */
+  /** Follow new bars while the newest is on view (on by default), keeping it where it is on screen; off keeps the view still. */
   setAutoScroll(enabled: boolean): void {
     this.autoScrollOnNewBar = enabled;
   }
 
   // --- Viewport ---
 
-  /** Scroll so the first bar at or after `timestamp` is in view. */
+  /** Scroll so the first bar at or after `timestamp` (seconds or milliseconds) is in view. */
   scrollTo(timestamp: number): void {
     const data = this.series.bars();
+    const time = timeInSeriesUnit(timestamp, data);
     for (let i = 0; i < data.length; i++) {
-      if (data[i].time >= timestamp) {
+      if (data[i].time >= time) {
         const barUnit = this.viewport.getState().barWidth + this.viewport.getState().barSpacing;
         this.viewport.scrollBy(i * barUnit - this.viewport.getState().offset);
         this.updateViewportAndRender();
@@ -5072,7 +5131,7 @@ export class Chart {
   }
 
   /**
-   * Centre the bar that contains `time` — in the bars' own unit, ms or s —
+   * Centre the bar that contains `time` — in seconds or milliseconds —
    * (the first or last bar when `time` lies outside the data), keeping the zoom. Returns that bar's index, or -1
    * without data.
    */
@@ -5113,10 +5172,45 @@ export class Chart {
     this.updateViewportAndRender();
   }
 
-  /** Scroll to the newest bar. */
-  scrollToEnd(): void {
+  /**
+   * Scroll to the newest bar, the zoom kept: at once, or gliding there with
+   * `{ animate: true }` (at once too for a reader who asked for less motion).
+   * From far back the glide begins a plot or two short of the end.
+   */
+  scrollToEnd(options: { animate?: boolean } = {}): void {
+    this.interactionManager.stopCoasting();
+    this.animator.cancel(END_GLIDE);
+    if (options.animate && !prefersReducedMotion()) {
+      this.glideToEnd();
+      return;
+    }
     this.viewport.scrollToEnd();
     this.updateViewportAndRender();
+  }
+
+  /** The way to the newest bar, drawn: bars that come meanwhile are gone to; a pan, a zoom or a jump ends it where it is. */
+  private glideToEnd(): void {
+    const most = this.viewport.getState().chartRect.width * END_GLIDE_PLOTS;
+    const from = Math.max(-most, Math.min(most, this.viewport.getEndDistance()));
+    let left: { offset: number; distance: number } | null = null;
+    this.animator.animate(END_GLIDE, {
+      duration: END_GLIDE_MS,
+      easing: Easing.easeOutCubic,
+      onUpdate: (progress) => {
+        // A bar that came moved the view or its rest, not both; both moved is someone taking the chart elsewhere.
+        if (left && left.offset !== this.viewport.getState().offset && left.distance !== this.viewport.getEndDistance()) {
+          this.animator.cancel(END_GLIDE);
+          return;
+        }
+        this.updateViewportAndRender(from * (1 - progress));
+        left = { offset: this.viewport.getState().offset, distance: this.viewport.getEndDistance() };
+      },
+    });
+  }
+
+  /** Whether the newest bar is on the plot; false with no bars. A button back to it (`scrollToEnd`) is of use while it is not. */
+  isLatestBarVisible(): boolean {
+    return this.viewport.isNewestInView();
   }
 
   /** Scroll by `bars` bars: later for a positive count, earlier for a negative one. */
@@ -5138,7 +5232,8 @@ export class Chart {
 
   /**
    * Show the bars between two timestamps edge to edge. Times past either end
-   * of the data are allowed (they map into the empty future / past).
+   * of the data are allowed (they map into the empty future / past). In
+   * seconds or milliseconds, whichever the bars are in.
    */
   setVisibleRange(fromTimestamp: number, toTimestamp: number): void {
     // The series on screen: bricks, not the bars under them, on Renko and the like.
@@ -5203,6 +5298,8 @@ export class Chart {
       });
       observer.observe(container);
       stops.push(() => observer.disconnect());
+      // The browser draws a frame before it first says what is on screen: an entrance would play unseen on it.
+      if (this.options.entrance === true) this.setPaused('offscreen', true);
     }
     if (typeof document !== 'undefined') {
       const onVisibility = () => {
@@ -5454,6 +5551,23 @@ export class Chart {
     // same way a constructor-time `autoScale: false` would.
     this.priceFit.setAuto(enabled, this.series.length() > 0);
     this.updateViewportAndRender();
+  }
+
+  /**
+   * Fit the price axis to the bars alone (`true`), where an indicator or a
+   * compare line far from the price would press the bars flat: those lines
+   * may then run off the plot. It says what auto-scale fits, on or off, for
+   * this series and those after it.
+   */
+  setScalePriceOnly(enabled: boolean): void {
+    if (this.priceFit.isPriceOnly() === enabled) return;
+    this.priceFit.setPriceOnly(enabled);
+    this.updateViewportAndRender();
+  }
+
+  /** Whether the price axis is fitted to the bars alone (`setScalePriceOnly`). */
+  isScalePriceOnly(): boolean {
+    return this.priceFit.isPriceOnly();
   }
 
   /** A drag of the price axis or a vertical pan: the range on screen is the user's, held from here. */
@@ -6189,6 +6303,7 @@ export class Chart {
   private useSymbolInfo(info: SymbolInfo | null, compute: boolean): void {
     this.symbolInfo = info ? { ...info, sessions: info.sessions?.map((session) => ({ ...session })) } : null;
     this.chartLegend.setExchange(this.symbolInfo?.exchange ?? '');
+    this.showSymbolLogo();
     this.engine.requestRender(LayerType.Hover);
     this.priceAxis.setPriceTick(this.symbolInfo?.minTick ?? null);
     if (this.marketConfig?.pricePrecision === undefined) {
@@ -6412,6 +6527,45 @@ export class Chart {
   /** The name the legend writes for the symbol. */
   setSymbolName(symbol: string): void {
     this.chartLegend.setSymbol(symbol);
+    this.engine.requestRender(LayerType.Hover);
+  }
+
+  /**
+   * The logo the legend shows before the symbol's name, in place of the one
+   * its details give (`SymbolInfo.logo`, which says what addresses it may
+   * have), until the symbol changes; null for none.
+   */
+  setSymbolLogo(logo: string | null): void {
+    this.ownLogo = logo;
+    this.showSymbolLogo();
+  }
+
+  /**
+   * The symbol's logo as the chart's widget knows it, from the symbols it was given and the symbol's
+   * details; null for none. The legend shows it in place of the details' own, and one set with
+   * `setSymbolLogo` stands over it: the widget says its own again whenever the details change, and
+   * that never takes the place of what an app set by hand.
+   * @internal
+   */
+  setWidgetSymbolLogo(logo: string | null): void {
+    this.widgetLogo = logo;
+    this.showSymbolLogo();
+  }
+
+  /** Another symbol's bars: a logo set by hand was the last symbol's. */
+  private letGoOfOwnLogo(): void {
+    if (this.ownLogo === undefined) return;
+    this.ownLogo = undefined;
+    this.showSymbolLogo();
+  }
+
+  /** The symbol's logo in the legend, once it has come; the title stands without one until then. */
+  private showSymbolLogo(): void {
+    // The one set by hand first, then the widget's, then the details' own.
+    const known = this.ownLogo !== undefined ? this.ownLogo : this.widgetLogo !== undefined ? this.widgetLogo : this.symbolInfo?.logo;
+    const address = known ?? undefined;
+    this.legendLogos.keep([address]);
+    this.chartLegend.setLogo(this.legendLogos.get(address));
     this.engine.requestRender(LayerType.Hover);
   }
 
@@ -7244,13 +7398,12 @@ export class Chart {
       lastStep = index;
       const nextLen = barIndex + 1;
       const forward = loaded > 0 && nextLen >= loaded && this.series.length() === loaded;
-      // Like live data: a replay step follows the newest bar while the view
-      // rests at the end, and leaves it alone while the user looks at history.
+      // Like live data: a replay step follows the newest bar while it is on
+      // view, and leaves the view alone while the user looks at history.
       // The first step and any seek (back or forward) show the replay
-      // position. (Read before the new bars land: `isAtEnd` compares against
-      // the old length.)
+      // position. (Read before the new bars land.)
       const stepForward = forward && !this.replaySeeking;
-      let follow = !stepForward || (this.autoScrollOnNewBar && this.viewport.isAtEnd());
+      let follow: boolean | number = !stepForward || this.followed();
       const shownBefore = this.series.length();
       const firstTimeBefore = this.replayCause === 'keep' ? this.series.bars()[0]?.time : undefined;
       const wasAtEndBefore = this.replayCause === 'keep' ? this.viewport.isAtEnd() : false;
@@ -7311,10 +7464,11 @@ export class Chart {
       // Shown as far as the bar before it (a new one appends), or forming it now.
       if (!bar || this.series.length() !== loaded || (loaded !== index && loaded !== index + 1)) return;
       const path = this.replayForming?.index === index ? this.replayForming.path : this.replayPathOf(coarse, index);
+      // With less motion asked for, a forming bar steps between its prices.
       const f = prefersReducedMotion() ? pathStop(path, fraction) : fraction;
       const appended = loaded === index;
-      // A new bar follows the newest while the view rests at the end (read before it lands).
-      const follow = appended && this.autoScrollOnNewBar && this.viewport.isAtEnd();
+      // A new bar is followed as a live one is (read before it lands).
+      const follow = appended && this.followed();
       const shown = formingAt(path, f);
       if (appended) this.series.appendReplayed(shown);
       else this.series.updateReplayed(shown);
@@ -7331,7 +7485,7 @@ export class Chart {
    * one, without the live price: alerts and orders keep watching the market.
    * A new bar fits the view as a replay step does.
    */
-  private drawFormingBar(bar: OHLCBar, previousClose: number | undefined, appended: boolean, follow: boolean): void {
+  private drawFormingBar(bar: OHLCBar, previousClose: number | undefined, appended: boolean, follow: boolean | number): void {
     this.currentPriceLine.setPrice(bar.close, previousClose);
     this.lastBarMoved();
     const data = this.series.bars();
@@ -7556,12 +7710,13 @@ export class Chart {
     this.tradeZoneManager.setRevealUntil(until, from);
   }
 
-  /** Jump the replay to show the bars (or finer steps) that closed by `time`. */
+  /** Jump the replay to show the bars (or finer steps) that closed by `time` (seconds or milliseconds). */
   replaySeekToTime(time: number): void {
     if (!this.replaySession || !this.replayCoarse) return;
     // The last bar (or step) that closed by then: a coarser chart following a
     // finer one never shows a bar whole before it closes.
-    this.replaySeek(Math.max(0, positionAt(this.replayStepsSeries ?? this.replayCoarse, time)));
+    const steps = this.replayStepsSeries ?? this.replayCoarse;
+    this.replaySeek(Math.max(0, positionAt(steps, timeInSeriesUnit(time, steps))));
   }
 
   /** A mark's time as the paper account takes it: one that is no number is none, and the account runs on the clock. */
@@ -8342,6 +8497,7 @@ export class Chart {
     if (this.countdownInterval) clearInterval(this.countdownInterval);
     // A loader of the host's own: no page lands in, or is asked for by, a destroyed chart.
     this.history.setLoader(null);
+    this.legendLogos.destroy();
     this.disableAutoSave();
     this.disconnectStream();
     this.disconnectExecution();
@@ -8575,8 +8731,9 @@ export class Chart {
    * They used to diverge: ticks fit candles only while pan/zoom also fit
    * overlay indicators (Bollinger, Keltner, Ichimoku…), so the price scale
    * jumped on every tick and jumped back on every pan frame.
+   * `scrollToEnd`: true rests the view at the newest bar, a number keeps it so many px from there.
    */
-  private applyDataToViewport(scrollToEnd = false): DataSeries {
+  private applyDataToViewport(scrollToEnd: boolean | number = false): DataSeries {
     const displayData = this.getDisplayData();
     this.syncIndicatorBars(displayData);
 
@@ -8585,8 +8742,8 @@ export class Chart {
     // before scrollToEnd measured the old window (e.g. deep history) and left
     // every bar of a freshly loaded series off-screen.
     this.viewport.updateData(displayData, false);
-    if (scrollToEnd) {
-      this.viewport.scrollToEnd();
+    if (scrollToEnd !== false) {
+      this.viewport.scrollToEnd(scrollToEnd === true ? 0 : scrollToEnd);
       this.viewport.updateData(displayData, false);
     }
 
@@ -8639,8 +8796,8 @@ export class Chart {
     });
   }
 
-  /** Full update: resolve layout, update viewport, sync context, request render. */
-  private updateViewportAndRender(scrollToEnd = false): void {
+  /** Full update: resolve layout, update viewport (`scrollToEnd` as `applyDataToViewport` takes it), sync context, request render. */
+  private updateViewportAndRender(scrollToEnd: boolean | number = false): void {
     // Before the layout and the scales: an indicator that reads another symbol by time is not drawn on bricks.
     this.indicatorEngine.setBarsTimed(this.comparesDrawn());
     this.layoutManager.setPanelsAside(this.panes.offChartType());
@@ -8664,7 +8821,7 @@ export class Chart {
    * before anything reads the layout for this frame. True when a scale
    * changed width.
    */
-  private fitDataAndAxes(scrollToEnd = false): boolean {
+  private fitDataAndAxes(scrollToEnd: boolean | number = false): boolean {
     let shown = this.applyDataToViewport(scrollToEnd);
     // The compare lines are placed on the window just fit (new bars, a jump to
     // the end); one that changes sides changes the price scale's fit, or the plot.
@@ -8747,6 +8904,8 @@ export class Chart {
       scaleLabel: (price) => this.priceAxis.labelText(price, this.viewport.getState()),
       ...this.paneAxisTexts(),
       crosshairChange: theme.style?.crosshair.labelChange ?? false,
+      lastTag: this.currentPriceLine.tagText(this.viewport.getState()),
+      countdown: this.countdownText(theme),
       fontFamily: theme.font.family,
       fontSizeSmall: theme.font.sizeSmall,
       measure: (text, font) => this.measureText(text, font),
@@ -8760,6 +8919,12 @@ export class Chart {
     this.panes.invalidate();
     this.viewport.setChartRect(this.getResolvedLayout().mainChartRect);
     return true;
+  }
+
+  /** The countdown at its widest where the last price's tag is drawn for it to hang under, or null. */
+  private countdownText(theme: Theme): string | null {
+    if (this.currentPriceLine.getPrice() === null || theme.style?.lastPrice.visible === false) return null;
+    return this.barCountdown.widestText();
   }
 
   /**
@@ -8916,6 +9081,7 @@ export class Chart {
       seriesRevision: this.series.revision(),
       numberLocale: this.numberLocale,
       paneTitles: this.paneTitles,
+      litDivider: this.litDivider(),
       indicatorValueLabels: this.features.indicatorValueLabels,
       alignAxisLabels: this.features.alignAxisLabels,
       drawingAxisSpans: this.features.drawingAxisSpans,
@@ -9174,11 +9340,6 @@ function piecesByBar(steps: DataSeries, coarse: DataSeries): Map<number, OHLCBar
     else out.set(time, [step]);
   }
   return out;
-}
-
-/** Whether the system asks for less motion: a forming bar then steps between its prices. */
-function prefersReducedMotion(): boolean {
-  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 /** The part of a density's spacing the legend is laid out with. */

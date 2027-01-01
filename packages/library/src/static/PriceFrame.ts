@@ -157,6 +157,7 @@ export class PriceFrame {
     this.themes = this.makeThemes();
     this.priceFit = new PriceFit(true);
     this.priceFit.setSpacing(spacing);
+    this.priceFit.setPriceOnly(options.scalePriceOnly === true);
     // Before the built-in indicators, as the chart has them: one of theirs under a built-in's id is the built-in.
     this.plugins = new PluginManager(this.indicators, { plugins: options.plugins });
     this.chartRenderer = this.makeRenderer();
@@ -644,6 +645,7 @@ export class PriceFrame {
       scaleLabel: (price) => this.priceAxis.labelText(price, this.viewport.getState()),
       ...this.paneAxisTexts(),
       crosshairChange: theme.style?.crosshair.labelChange ?? false,
+      lastTag: this.lastPrice.tagText(this.viewport.getState()),
       fontFamily: theme.font.family,
       fontSizeSmall: theme.font.sizeSmall,
       measure: this.measure,

@@ -155,6 +155,32 @@ describe('the older finance charts take options after they are made', () => {
     chart.destroy();
   });
 
+  it('a click callback, on an equity curve made without one, by the point the readout gives', () => {
+    const chart = new EquityCurveChart(host, { data: curve });
+    frame();
+    const canvas = host.querySelector('canvas')!;
+    const click = (clientX: number) => canvas.dispatchEvent(new MouseEvent('click', { clientX, clientY: 150, bubbles: true }));
+    const onPointClick = vi.fn();
+    chart.setOptions({ onPointClick });
+    click(385);
+    expect(onPointClick).toHaveBeenLastCalledWith(curve[2]);
+    // Over the value axis there is no point.
+    click(2);
+    expect(onPointClick).toHaveBeenCalledTimes(1);
+    point(canvas, 200, 150);
+    expect(canvas.style.cursor).toBe('pointer');
+    chart.setOptions({ onPointClick: undefined });
+    point(canvas, 210, 150);
+    expect(canvas.style.cursor).toBe('');
+    chart.setOptions({ onPointClick });
+    // With too few points there is no curve to click.
+    chart.update([curve[0]]);
+    frame();
+    click(200);
+    expect(onPointClick).toHaveBeenCalledTimes(1);
+    chart.destroy();
+  });
+
   it('a label for screen readers, given at the start or later', () => {
     const chart = new DepthChart(host, { data: book, ariaLabel: 'Order book depth' });
     const canvas = host.querySelector('canvas')!;
@@ -261,6 +287,14 @@ describe('what every finance chart takes', () => {
     gauge.setOptions({ value: 60 });
     expect(label()).toBe('Gauge at 60');
     gauge.destroy();
+  });
+
+  it('a dashboard’s charts say what it is told to while a run has nothing to show', () => {
+    const metrics = { totalReturnPct: 0, cagr: 0, sharpe: 0, sortino: 0, maxDrawdownPct: 0, winRate: 0, profitFactor: 0, trades: 0 };
+    const dash = new PerformanceDashboard(host, { result: { equityCurve: [], metrics } as never, emptyText: 'No trades yet' });
+    const charts = dash as unknown as Record<'equityChart' | 'drawdownChart' | 'heatmap', { options: { emptyText?: string } }>;
+    for (const name of ['equityChart', 'drawdownChart', 'heatmap'] as const) expect(charts[name].options.emptyText).toBe('No trades yet');
+    dash.destroy();
   });
 
   it('a dashboard in your words and your language', () => {

@@ -67,6 +67,45 @@ chart.destroy()                         // removes the canvas and its listeners`
   1,234.5 and, past ten thousand, 12.3K.
 </p>
 
+<h2 id="entrance">Coming in</h2>
+<p>
+  With <code>entrance: true</code> a chart comes in over half a second as it is first drawn. It is
+  off by default: it suits a report or a landing page more than a screen people trade on.
+</p>
+<pre><code>{`new BarChart(element, { categories, series, entrance: true })
+new PerformanceDashboard(element, { result, entrance: true })`}</code></pre>
+<table>
+  <thead><tr><th>How</th><th>Charts</th></tr></thead>
+  <tbody>
+    <tr><td>The marks grow to where they go</td><td>Bars and a histogram from their zero line, a waterfall's steps each from the total it starts at, boxes from their medians, a scatter's points where they are, a radar's shapes from the centre, a gauge from the low end of its dial; a donut and a sunburst turn open clockwise, and a counter-clock chart draws its path from the oldest point</td></tr>
+    <tr><td>The plot opens from left to right</td><td>Equity curve, depth, sparkline, payoff, curve, stacked area, calendar</td></tr>
+    <tr><td>The chart fades in</td><td>Heatmap, matrix, 3D surface, 3D bars</td></tr>
+  </tbody>
+</table>
+<p>
+  It plays once in a chart's life, when it is on screen and has something to show: a chart below the
+  fold waits until it is scrolled to, and new data, options or a theme do not play it again. A reader
+  who asked the system for less motion (<code>prefers-reduced-motion</code>) sees the chart at once,
+  and a picture taken meanwhile, or the page printed, has the whole chart. Give the option when the chart is made. The
+  price chart has <a href={href('/docs/styling#entrance')}>its own</a>.
+</p>
+
+<h2 id="empty">Nothing to show yet</h2>
+<p>
+  <code>emptyText</code> is written in the middle of a chart while it has nothing to show, in place of its
+  axes, and goes as data comes in. It is your words, on one line, cut where the chart is too narrow for it.
+  Left out, an empty chart is its background, and some have empty axes. Every chart takes it but the gauge,
+  which shows a dash for a value it does not have.
+</p>
+<pre><code>{`const flows = new BarChart(element, { categories: [], series: [], emptyText: 'No trades yet' })
+flows.setOptions({ categories, series })
+
+new PerformanceDashboard(element, { result, emptyText: 'Run the backtest to see it here' })`}</code></pre>
+<p>
+  On a dashboard its three charts say it while the result has no equity curve; a run that made no trade has
+  one, a flat line, and draws it.
+</p>
+
 <h2 id="pictures">Pictures, paper, and drawing with no page</h2>
 <p>
   Every chart gives a picture of itself, as the price chart does: <code>screenshot(filename, options)</code>
@@ -148,7 +187,7 @@ new DonutChart(el, {
     { label: 'Cash', value: 15 },
     { label: 'Gold', value: 10, color: '#d4a017' },
   ],
-  innerRadius: 0.6,                     // 0 for a pie
+  innerRadius: 0.66,                    // 0 for a pie
   centerLabel: 'Total',
   centerValue: '1.2B ₫',
   onSliceClick: (slice) => filterBy(slice.label),
@@ -178,7 +217,7 @@ new ScatterChart(el, {
   onPointClick: (point, series) => openSymbol(point.label),
 })`}</code></pre>
 <p>
-  The axes leave room for the largest bubble (<code>maxRadius</code>, 24 px by default), and lines
+  The axes leave room for the largest bubble (<code>maxRadius</code>, 16 px by default), and lines
   mark x = 0 and y = 0 when the axes cross them (<code>zeroLines: false</code> to hide them).
 </p>
 
@@ -314,6 +353,47 @@ new EquityCurveChart(el, { data: equity, benchmark, drawdown: true })`}</code></
   ],
 })
 chart.setOptions({ levels: [{ value: 42_000, label: 'CHoCH' }] })`}</code></pre>
+<p>
+  <code>label</code> names the curve itself, beside the benchmark's name over the plot and in the readout.
+  <code>fillArea</code> fills from the curve to the bottom of the plot; <code>fillBase</code> is a value to fill to
+  instead: <code>0</code> for a drawdown, which hangs from it.
+</p>
+<pre><code>{`new EquityCurveChart(el, { data: equity, benchmark, label: 'Portfolio', benchmarkLabel: 'Index' })
+new EquityCurveChart(el, { data: drawdown, fillArea: true, fillBase: 0 })`}</code></pre>
+<h3>A drawdown, clicked</h3>
+<p>
+  <strong>Marks</strong> are lines up the plot at moments (a rebalance, a deposit), each with a <code>label</code> at
+  the top and a <code>color</code>. A name with no room there is left out, and is read in the readout as the pointer
+  comes to its mark. <strong>Spans</strong> are tinted stretches of time under the curve; one with no
+  <code>to</code> runs to the curve's end. <code>onPointClick</code> is called with the curve's point nearest a click,
+  the one the readout gives.
+</p>
+<p>
+  <code>findDrawdowns(curve)</code> lists a curve's falls in order of time, each with where it began
+  (<code>from</code>, <code>peak</code>), where it was deepest (<code>lowTime</code>, <code>low</code>), its
+  <code>depthPct</code> (<code>-25</code> is a quarter) and when it was made good (<code>to</code>,
+  <code>null</code> while it is not). It takes the chart's points or a backtest's <code>equityCurve</code>, and
+  <code>minDepthPct</code> leaves the shallow ones out. Together they make a report in which a click on a drawdown shows
+  what was behind it:
+</p>
+<pre><code>{`import { EquityCurveChart, WaterfallChart, findDrawdowns } from '@tradecanvas/chart'
+
+const falls = findDrawdowns(equity, { minDepthPct: 5 })
+const steps = new WaterfallChart(stepsEl, { data: [], emptyText: 'Click a drawdown' })
+
+const chart = new EquityCurveChart(el, {
+  data: equity,
+  drawdown: true,
+  marks: rebalances.map((r) => ({ time: r.time, label: 'Rebalance' })),
+  onPointClick: ({ time }) => {
+    const fall = falls.find((f) => time >= f.from && time <= (f.to ?? Infinity))
+    chart.setOptions({ spans: fall ? [{ from: fall.from, to: fall.to, label: \`\${fall.depthPct.toFixed(1)}%\` }] : [] })
+    if (!fall) return steps.update([])
+    // Yours to work out: what each position made or lost from the peak to the low.
+    steps.update(contributions(fall.from, fall.lowTime).map((c) => ({ label: c.symbol, value: c.pnl })))
+    showRebalance(rebalances.filter((r) => r.time <= fall.lowTime).at(-1))
+  },
+})`}</code></pre>
 
 <h2>Option payoff</h2>
 <p>
@@ -502,7 +582,8 @@ chart.update(nextValues)                   // or update(values, { x, y }) when t
   <code>getView()</code> reads where it is seen from now, <code>setView()</code> sets it,
   <code>onViewChange</code> follows it, and <code>rotate: false</code> holds it still. The chart is drawn
   without perspective, so lines that are parallel in the data stay parallel on the screen, and it keeps one
-  size as it is turned.
+  size as it is turned. The colours' bar is under the chart, and in its lower left corner where the chart is
+  wide enough for both (<code>legend: false</code> hides it).
 </p>
 <p>
   <code>style</code> is <code>'surface'</code> (a shaded sheet, the default), <code>'wireframe'</code> (its
@@ -576,6 +657,6 @@ const dash = new PerformanceDashboard(document.getElementById('report')!, {
 </p>
 <p>
   The calculations are exported for a layout of your own: <code>computeMonthlyReturns</code>,
-  <code>computeDrawdownCurve</code>, <code>toEquityPoints</code>, <code>selectKeyStats</code>, and
+  <code>computeDrawdownCurve</code>, <code>findDrawdowns</code>, <code>toEquityPoints</code>, <code>selectKeyStats</code>, and
   for axes of your own <code>niceScale(min, max)</code> (ticks in steps of 1, 2, 2.5 or 5).
 </p>

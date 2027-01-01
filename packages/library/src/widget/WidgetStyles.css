@@ -180,6 +180,8 @@
   --tcw-sidebar-radius: 0px;
   --tcw-toolbar-h: 40px;
   --tcw-control-h: 28px;
+  /* How much bigger than its sizes the look is drawn; the widget writes it past full HD (`ui.scale`). */
+  --tcw-scale: 1;
   --tcw-control-h-sm: 24px;
   /* The least a control takes of a press, each way: under a finger (a coarse pointer), and under a
      mouse's pointer. Not a look's to set: a pane's buttons and its legend rows are laid out for
@@ -530,14 +532,26 @@
   background: transparent;
 }
 
-/* With everything folded and still no room (a long ticker on a phone), the ticker is cut short so
-   "more" stays on the bar (`data-tcw-squeeze`). The button shows the ticker alone: a venue before it
-   ("HYPERLIQUID:xyz:") is the legend's and the tooltip's to name. */
-.tcw-toolbar[data-tcw-squeeze='cut'] > .tcw-toolbar-symbol {
-  min-width: 0;
+/* With everything folded and still no room (a long ticker on a phone, a chart among many across a
+   grid), the fit squeezes the bar so "more" stays on it (`data-tcw-squeeze`): its dividers go and
+   the ticker is cut short, down to room for most tickers. A ticker shorter than that room is held
+   no wider than it is whole, which the fit measures (`--tcw-symbol-whole`). The fit then folds the
+   chart's own controls that open a dialog, and last (`least`) lets the symbol go as narrow as a
+   button. The button shows the ticker alone: a venue before it ("HYPERLIQUID:xyz:") is the legend's
+   and the tooltip's to name. */
+.tcw-toolbar[data-tcw-squeeze] > .tcw-toolbar-sep {
+  display: none;
 }
 
-.tcw-toolbar[data-tcw-squeeze='cut'] .tcw-toolbar-ticker {
+.tcw-toolbar[data-tcw-squeeze] > .tcw-toolbar-symbol {
+  min-width: min(var(--tcw-symbol-whole, 0px), calc(4em + 2 * var(--tcw-control-pad)));
+}
+
+.tcw-toolbar[data-tcw-squeeze='least'] > .tcw-toolbar-symbol {
+  min-width: var(--tcw-control-h);
+}
+
+.tcw-toolbar[data-tcw-squeeze] .tcw-toolbar-ticker {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -755,7 +769,8 @@
   min-height: var(--tcw-menu-item-h);
   padding: var(--tcw-space-1) var(--tcw-menu-row-pad);
   font-size: var(--tcw-font-size);
-  color: var(--tcw-text-dim);
+  /* As dark as the rows of a right-click menu: a choice to make is not secondary text. */
+  color: var(--tcw-text);
   cursor: pointer;
   transition: background var(--tcw-dur-fast) var(--tcw-ease), color var(--tcw-dur-fast) var(--tcw-ease);
   width: 100%;
@@ -1277,6 +1292,13 @@
   font-weight: var(--tcw-weight-strong);
   color: var(--tcw-text);
   cursor: pointer;
+}
+
+/* What it is set to, after its name: quieter, so a stack of rows reads by its names. */
+.tcw-ind-legend-inputs {
+  font-weight: normal;
+  color: var(--tcw-text-muted);
+  white-space: pre;
 }
 
 /* The name's words, cut with an ellipsis when the row has no room for them. */
@@ -1851,7 +1873,7 @@
   background: var(--tcw-bg-elevated);
   border: var(--tcw-border-w) solid var(--tcw-border);
   border-radius: var(--tcw-dialog-radius);
-  width: 520px;
+  width: calc(520px * var(--tcw-scale));
   max-width: 92vw;
   max-height: 82vh;
   max-height: 82dvh;
@@ -2161,11 +2183,11 @@
   background: #fff;
 }
 
-.tcw-settings-select {
-  /* As tall as the number field beside it (32); the classic densities keep their 30. */
+.tcw-settings-select,
+.tcw-settings-number {
   box-sizing: border-box;
-  min-height: calc(32px - 2 * var(--tcw-odd));
-  padding: 6px 10px;
+  height: var(--tcw-control-h);
+  padding: 0 10px;
   font-size: var(--tcw-font-size-sm);
   font-family: inherit;
   background: var(--tcw-bg-surface);
@@ -3389,7 +3411,7 @@
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  height: 32px;
+  height: var(--tcw-control-h);
   padding: 0 8px;
   font-size: var(--tcw-font-size-sm);
   color: var(--tcw-text);
@@ -3414,7 +3436,7 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 34px;
+  height: var(--tcw-control-h);
   font-size: var(--tcw-font-size-sm);
   font-weight: var(--tcw-weight-strong);
   color: var(--tcw-accent-ink);
@@ -3884,8 +3906,9 @@
 .tcw-style-save { display: flex; gap: 6px; }
 .tcw-style-name {
   flex: 1;
+  box-sizing: border-box;
   min-width: 0;
-  height: 28px;
+  height: var(--tcw-control-h);
   padding: 0 8px;
   font-size: var(--tcw-font-size-sm);
   color: var(--tcw-text);
@@ -3900,7 +3923,7 @@
   align-items: center;
   gap: 4px;
   padding: 0 10px;
-  height: 28px;
+  height: var(--tcw-control-h);
   font-size: var(--tcw-font-size-sm);
   font-weight: var(--tcw-weight-strong);
   color: var(--tcw-accent-ink);
@@ -3970,12 +3993,14 @@
 /* Narrow on a desktop; on a phone a sheet across the screen like every dialog. */
 @media (min-width: 641px) {
   .tcw-modal-narrow {
-    max-width: 360px;
+    max-width: calc(360px * var(--tcw-scale));
   }
 }
 .tcw-indi-input {
-  width: 110px;
-  height: 30px;
+  /* As tall as the buttons beside it, its border inside. */
+  box-sizing: border-box;
+  width: 128px;
+  height: var(--tcw-control-h);
   padding: 0 8px;
   font-size: var(--tcw-font-size-sm);
   color: var(--tcw-text);
@@ -4172,6 +4197,19 @@
   gap: 2px;
   flex-shrink: 0;
 }
+/*
+ * Where a pointer can hover, a row at rest is its name: its buttons come with the pointer or the
+ * keyboard, and take no room before. One that says how the object is (hidden, locked) stays.
+ */
+@media (any-hover: hover) and (not (any-pointer: coarse)) {
+  .tcw-tree-row:not(:hover, :focus-within) .tcw-tree-actions > .tcw-tree-btn:not(.tcw-tree-on):not(.tcw-tree-eye-off) {
+    /* Its height stays, and the row's with it: only the room beside the name is given up. */
+    width: 0;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+  }
+}
 .tcw-tree-btn {
   display: inline-flex;
   align-items: center;
@@ -4301,7 +4339,7 @@
   align-items: stretch;
   gap: var(--tcw-space-3);
 }
-.tcw-text-row .tcw-drawing-text { box-sizing: border-box; width: 100%; }
+.tcw-text-row .tcw-drawing-text { width: 100%; }
 .tcw-levels-editor { display: grid; gap: var(--tcw-space-3); }
 /* Two columns of levels on a desktop, as a Fibonacci tool has a dozen. */
 .tcw-levels-grid {
@@ -4321,7 +4359,7 @@
   align-items: center;
   gap: var(--tcw-space-3);
 }
-.tcw-level-row .tcw-indi-input { box-sizing: border-box; width: 100%; min-width: 0; }
+.tcw-level-row .tcw-indi-input { width: 100%; min-width: 0; }
 .tcw-level-row input[type='checkbox'] { accent-color: var(--tcw-accent); }
 .tcw-level-remove {
   display: inline-flex;
@@ -5157,7 +5195,7 @@
   background: var(--tcw-accent-fill);
 }
 .tcw-name-field { display: flex; flex-direction: column; gap: 6px; font-size: var(--tcw-font-size-sm); color: var(--tcw-text-dim); }
-.tcw-name-field .tcw-indi-input { width: 100%; height: 34px; font-size: var(--tcw-font-size); }
+.tcw-name-field .tcw-indi-input { width: 100%; font-size: var(--tcw-font-size); }
 
 /* --- Chart grid --- */
 .tcw-grid { background: var(--tcw-bg); }
@@ -5464,6 +5502,18 @@
 }
 @media (hover: none) {
   .tcw-nav { display: none; }
+}
+/* The way back to the newest bar: in the plot's lower right corner while that bar is off it, on a
+ * touch screen too. Under the navigation where a narrow chart brings them together. */
+.tcw-to-latest {
+  position: absolute;
+  z-index: 13;
+  display: flex;
+  border: var(--tcw-border-w) solid var(--tcw-border);
+  border-radius: calc(var(--tcw-control-radius) + var(--tcw-border-w));
+  background: var(--tcw-bg-elevated);
+  box-shadow: var(--tcw-menu-shadow);
+  transform: translate(calc(-100% - 12px), calc(-100% - 12px));
 }
 
 /* === Symbol info ===
@@ -5963,6 +6013,16 @@
   font-family: var(--tcw-font-mono);
   font-variant-numeric: tabular-nums;
 }
+/* A bar with no room for "more" beside the clock (a chart among many across a grid): the zone is
+   left to screen readers and to the zones' menu, which the clock opens. */
+.tcw-statusbar--short-clock .tcw-status-clock-zone {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 /* A finger: the clock, which opens the zones, as tall as the presets beside it. */
 @media (pointer: coarse) {
   .tcw-status-clock { min-height: var(--tcw-hit-finger); }
@@ -6197,6 +6257,14 @@
   .tcw-context-item {
     min-height: 44px;
   }
+  /* The field for an interval of your own closes the sheet to its very edge: over the sheet's own
+     padding, or the row under it showed below the field. */
+  .tcw-tf-custom {
+    --tcw-sheet-foot: calc(8px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(-1 * var(--tcw-sheet-foot));
+    margin: 4px -8px calc(-1 * var(--tcw-sheet-foot));
+    padding: 8px 12px var(--tcw-sheet-foot);
+  }
 }
 
 /* === A finger's press ===
@@ -6234,12 +6302,20 @@
     min-height: var(--tcw-hit-finger);
   }
 
+  /* As tall as the quantity between them, whose field is a finger's press inside its border. */
+  .tcw-quote-btn {
+    height: auto;
+  }
+
   /* A choice with a short name (an exchange's LO) is as wide as a finger's press too. */
   .tcw-segment {
     min-width: var(--tcw-hit-finger);
   }
 
-  /* A bar full of buttons squeezes an icon's: no narrower than a finger. */
+  /* A bar full of buttons squeezes an icon's: no narrower than a finger. So a menu's button that
+     shows its icon alone, on a bar with no room for its name. */
+  .tcw-toolbar--icons .tcw-dropdown-trigger,
+  .tcw-root[data-tcw-narrow] > .tcw-toolbar .tcw-dropdown-trigger,
   .tcw-btn-icon,
   .tcw-tf-more,
   .tcw-status-scale-btn,

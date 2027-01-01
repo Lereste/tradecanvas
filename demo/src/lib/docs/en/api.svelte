@@ -36,6 +36,29 @@
   </tbody>
 </table>
 
+<p id="history-pages">
+  A page of older history goes in with <code>prependBars(bars)</code>, which returns how many bars it added. Where your history endpoint includes the boundary candle, the first loaded bar comes back in the page: it is skipped, not inserted twice.
+</p>
+<pre><code>{`import { Chart } from '@tradecanvas/chart'
+
+const chart = new Chart(host, { chartType: 'candlestick' })
+
+const MINUTE = 60_000
+const start = Date.UTC(2026, 0, 5, 12, 0)
+const candle = (minute) => ({ time: start + minute * MINUTE, open: 100, high: 102, low: 99, close: 101, volume: 10 })
+
+chart.setData([candle(0), candle(1), candle(2)])
+
+// two older candles, and the first loaded one again
+const page = [candle(-2), candle(-1), candle(0)]
+chart.prependBars(page) // 2
+chart.prependBars(page) // 0: nothing in it is older than the first bar now
+
+chart.getData().length // 5, in time order, one per time`}</code></pre>
+<p>
+  The counts are those of a candlestick chart with no session filter. <code>prependBars</code> skips every bar at or after the first loaded one, even one whose prices differ. So if the page brings a correction of the boundary candle, pass that candle to <code>updateBar</code> as well, whole: <code>chart.updateBar({'{'} ...candle(0), close: 100 {'}'})</code>. Here <code>candle(0)</code> is still loaded, so it returns <code>true</code> and the count stays 5.
+</p>
+
 <p id="live-price">
   A bar from <code>appendBar</code>, <code>appendBars</code> or <code>updateLastBar</code>, and a tick, is the live price: the price line, the alerts and the orders' P&amp;L follow it, as they follow a connected stream and <code>setCurrentPrice</code>. A new bar sends <code>dataUpdate</code>; a tick on the forming bar sends none. Each bar is placed by its time, as a stream's is: one at the last bar's time is that bar again, a later one is a new bar, and an older one is left out, price and all (correct it with <code>updateBar</code>).
 </p>
@@ -46,6 +69,9 @@
 
 <p id="bar-times">
   Bar times are epoch milliseconds or seconds, one unit for the whole series. The chart reads it once, from the newest bar: <code>barTimeUnit(data)</code> gives 1 (milliseconds, from 1e11 up) or 1000 (seconds). So a series in milliseconds keeps its dates before 2001 too, though they are below 1e12. Keep a series in one unit; the times the chart hands back (events, <code>getData()</code>) are in it.
+</p>
+<p>
+  The times you give the chart may be in either unit, whichever the bars are in: a drawing's anchors, signal markers, marks, trades, <code>goToTime</code>, <code>scrollTo</code>, <code>setVisibleRange</code>, <code>setCrosshairTime</code> and <code>replaySeekToTime</code>. A drawing's are kept in the bars' unit, so <code>getDrawings()</code> gives them in it. <code>timeInSeriesUnit(time, bars)</code> does the same for times of your own.
 </p>
 
 <h3>Chart type &amp; theme</h3>
@@ -102,11 +128,21 @@
   <thead><tr><th>Gesture</th><th>Effect</th></tr></thead>
   <tbody>
     <tr><td>Drag price axis up / down</td><td>Compress / expand the vertical price range (disables auto-scale).</td></tr>
+    <tr><td>Wheel over the price axis</td><td>The same, a notch as a drag of 15 px: down for more prices, up for fewer.</td></tr>
     <tr><td>Drag time axis left / right</td><td>Zoom in / out on the time axis.</td></tr>
     <tr><td>Double-click price axis</td><td>Re-enable auto-scale.</td></tr>
-    <tr><td>Double-click time axis</td><td>Fit all data to the viewport.</td></tr>
+    <tr><td>Double-click time axis</td><td>The bars at the width the chart opened at, at the newest ones (<code>resetTimeScale()</code>). <code>fitContent()</code> shows every bar loaded.</td></tr>
   </tbody>
 </table>
+<p>
+  <strong>Wheel and trackpad.</strong> Over the plot the wheel zooms the time scale about the pointer, a
+  tenth of the bars' width a notch and a notch at most for one event, so a free-spinning wheel zooms in
+  steps; a notch is the same whether the browser tells the wheel in pixels or in lines. A sideways wheel,
+  two fingers swiped sideways on a trackpad, or Shift + wheel moves the chart by as far as it went. A
+  swipe that is plainly sideways does not zoom on the little it strays up or down, nor the other way
+  round, and a pinch (Ctrl + wheel) is always a zoom. A chart with <code>features.panning</code> off leaves the sideways wheel to the page, and one
+  with <code>features.zooming</code> off the wheel up and down.
+</p>
 <p>
   <strong>Time zone.</strong> The time axis, the crosshair's time, the tooltip, the day
   breaks and the range presets follow the browser's zone by default. Give the chart an
@@ -130,16 +166,23 @@ chart.getEffectiveTimeZone()           // the zone it stands for: 'Asia/Ho_Chi_M
 
 <p>The same effects are also available programmatically:</p>
 <pre><code>{`chart.setAutoScale(false)  // hold the price range on screen (a new series is fitted once)
+chart.setScalePriceOnly(true) // fit the bars alone: a far-off average no longer presses them flat
 chart.setLogScale(true)    // switch to logarithmic price scale
 chart.setInvertScale(true) // upside down (Alt+I in the widget)
 chart.resetTimeScale()     // back to the view the chart opened on (Alt+R in the widget, with auto scale)
 chart.fitContent()         // zoom out to all data
-chart.scrollToEnd()
+chart.scrollToEnd()        // to the newest bar at once; { animate: true } glides there
+chart.isLatestBarVisible() // whether it is on screen: when to show a button of your own
 chart.setVisibleRangePreset('3M')       // 1D 5D 1M 3M 6M YTD 1Y 5Y All
 chart.setMinBarUnit(0.05)               // narrower bars, so 'All' fits a long series (0.25 by default)
 chart.goToTime(Date.UTC(2025, 0, 1))    // centre that bar (Alt+G in the widget)
 chart.setVisibleRange(from, to)         // the bars between two times, edge to edge (Go to's Custom range)
 chart.getVisibleTimeRange()             // { from, to }: the first and last bars on screen, or null`}</code></pre>
+<p>
+  <strong>New bars.</strong> While the newest bar is on screen it stays at its place there and the older ones move
+  left, wherever you left it: at its rest, or further in with room kept for what comes. With older bars alone on
+  screen nothing moves. <code>chart.setAutoScroll(false)</code> keeps the view still in both.
+</p>
 <p id="long-ranges">
   <strong>Long ranges.</strong> A bar slot is never narrower than 0.25 px, so a range longer than that allows (26 years of days on a laptop) shows its newest part. In the widget a long range on the range bar switches to the timeframe whose bars fit, at 2 px a bar or more: 5Y of days goes to weeks, All to months; a short range goes back to the timeframe you picked, never finer. It switches only to timeframes your feed serves (or the bars here resample to). <code>{`features: { 'statusBar.rangeTimeframe': false }`}</code> keeps the timeframe. On a bare <code>Chart</code>, <code>minBarUnit</code> (an option, or <code>setMinBarUnit</code>) lets slots go down to 0.02 px, drawn a pixel column at a time.
 </p>
@@ -180,7 +223,7 @@ chart.setTimeFormatter((time, { kind, timeZone }) =>
 
 <h3 id="axis-labels">How the axes choose their labels</h3>
 <p>
-  The time axis labels the bars that start the largest calendar steps: a year (in bold), a month, a day, a round hour, at least 80 px apart. So at 5Y it reads <code>2022 · Jul · 2023</code>, at a month <code>Oct · 8 · 15</code>, within a day <code>12:00 · 18:00</code>. The labels belong to bars, not to the screen: panning moves them with their bars, and history loaded in front leaves them where they were. Left of the oldest bar there are none. Where no new year is labelled, a tag at the left end, in the style of the timezone tag at the right, writes what the labels leave out, as of the first bar on view: the year among months, <code>Mar 2023</code> among days, the whole date among the times of one day. Over a label at the left end it stands in for it and says what it said (<code>Mar 2023</code> over <code>Mar</code>). Panned back into history, the year is always on the axis. Month names follow <code>setNumberLocale</code>, and the grid's lines go where the labels are.
+  The time axis labels the bars that start the largest calendar steps: a year, a month, a day, a round hour, at least 80 px apart. The largest step on view is in bold (a year among months, a month among days, a day among times), and none is where every label is of one step. So at 5Y it reads <code>2022 · Jul · 2023</code>, at a month <code>Oct · 8 · 15</code>, within a day <code>12:00 · 18:00</code>. The labels belong to bars, not to the screen: panning moves them with their bars, and history loaded in front leaves them where they were. Left of the oldest bar there are none. Where no new year is labelled, a tag at the left end, in the style of the timezone tag at the right, writes what the labels leave out, as of the first bar on view: the year among months, <code>Mar 2023</code> among days, the whole date among the times of one day. Over a label at the left end it stands in for it and says what it said (<code>Mar 2023</code> over <code>Mar</code>). Panned back into history, the year is always on the axis. Month names follow <code>setNumberLocale</code>, and the grid's lines go where the labels are.
 </p>
 <p>
   The price scale fits as many labels as its height does, at least 30 px apart, on the market's price step. On a log scale its step grows with the price, so the bottom is labelled as well as the top; on a percent or indexed scale its labels are round percents or index points from the baseline. Indicator panes count their labels by their height too.
@@ -636,7 +679,7 @@ const sessions = computeSessionProfiles(bars, priceMin, priceMax, {}, 'Australia
   <tbody>
     <tr><td>1-finger drag (chart area)</td><td>Pan + move crosshair</td></tr>
     <tr><td>2-finger pinch</td><td>Zoom around the midpoint</td></tr>
-    <tr><td>Long-press (~500 ms)</td><td>Pin OHLC tooltip at the bar (mobile equivalent of Alt-click)</td></tr>
+    <tr><td>Hold still (~¼ s)</td><td>Take the crosshair: it stays when the finger lifts, and the legend reads the bar under it. A drag from anywhere then moves it by as much and pans nothing; a tap lets it go. Where a swipe scrolls the page (<code>pageScroll</code>) it goes as the finger lifts. With the crosshair hidden, a longer press pins the OHLC tooltip at the bar, as Alt-click does</td></tr>
     <tr><td>1-finger drag inside price / time axis strip</td><td>Scale the corresponding axis</td></tr>
     <tr><td>Tap</td><td>Click: <code>click</code>, <code>barClick</code>, a signal marker; on a drawing, select it</td></tr>
     <tr><td>Double tap</td><td>Double-click: on an axis, reset it; on a drawing, open its settings</td></tr>
@@ -647,7 +690,7 @@ const sessions = computeSessionProfiles(bars, priceMin, priceMax, {}, 'Australia
   </tbody>
 </table>
 <p>
-  A finger reaches further than a mouse: about 16 px to a line and 22 px to a handle, against 8. On a page that scrolls, <code>pageScroll: true</code> leaves vertical swipes and the plain mouse wheel to the page: the chart pans with a sideways swipe and zooms with two fingers or Ctrl + wheel (a trackpad pinch), while presses on drawings, lines and axes stay the chart's. <code>chart.setPageScroll(on)</code> switches it while running.
+  A finger reaches further than a mouse: about 16 px to a line and 22 px to a handle, against 8. On a page that scrolls, <code>pageScroll: true</code> leaves vertical swipes and the plain mouse wheel to the page: the chart pans with a sideways swipe (a finger's, or two on a trackpad; one on the slant is the page's) or a sideways wheel, and zooms with two fingers or Ctrl + wheel (a trackpad pinch), while presses on drawings, lines and axes stay the chart's. <code>chart.setPageScroll(on)</code> switches it while running.
 </p>
 <p>
   Modals (settings, hotkey sheet, command palette, symbol search) automatically
@@ -776,7 +819,8 @@ widget.destroy()`}</code></pre>
     <tr><td>For a selected drawing</td><td>
       Its colour, width and line style, settings, an alert, lock, more and delete. It waits near the top of the
       price pane, clear of what you drew (at its foot on a narrow chart), whichever pane the drawing is on. Drag it by its grip and it stays
-      there for the next drawing; double-click the grip to send it back.
+      there for the next drawing, and when the page is opened again (the place is kept in this browser); double-click the
+      grip to send it back. It goes while a press on the chart is dragged, so it is never over a drawing being moved.
     </td></tr>
     <tr><td>Dock</td><td>
       A rail at the outer edge with a button for each panel: the watchlist, alerts, the object tree, the data
@@ -850,7 +894,8 @@ new ChartWidget(host, { features: { 'dock.dataWindow': false } })  // no button 
 </p>
 <p>
   Give <code>symbols</code> as <code>SymbolInfo</code> and the list opens with names, kinds, exchanges and logos;
-  the toolbar's symbol and the symbol info panel take a name and an exchange from them where the chart knows none.
+  the toolbar's symbol and the symbol info panel take a name and an exchange from them where the chart knows none,
+  and the chart's legend shows the logo before the symbol's name.
   A feed's search results win over these words and keep your logo; what the chart knows of its own symbol gives the search only a name or a logo it lacks, as it may name the kind and the exchange in other words than your list (stock for Cổ phiếu, a broker for the exchange). Price steps and hours given here are not applied to the chart: those come from the adapter's
   <code>resolveSymbol</code> or <code>chart.setSymbolInfo</code>.
 </p>
@@ -1213,9 +1258,10 @@ widget.toggleSymbolInfo(true)`}</code></pre>
 
 <h3>Navigation, undo and direction</h3>
 <p>
-  Buttons over the chart — zoom out and in, scroll earlier and later (held, they keep going), go to the latest bar, reset —
-  show while the mouse is near the plot's bottom edge, out of the way of the data, or while one has focus
-  (<code>navigation: false</code> leaves them out). Settings changes and
+  Buttons over the chart — zoom out and in, scroll earlier and later (held, they keep going), reset —
+  show while the mouse is near the plot's bottom edge, out of the way of the data, or while one has focus.
+  While the newest bar is off the plot, a button in its lower right corner glides back to it, on a touch screen
+  too (<code>navigation: false</code> leaves them all out). Settings changes and
   chart type changes are undone with Ctrl/Cmd+Z, with drawings and indicators. In Arabic, Hebrew,
   Persian or Urdu the widget mirrors (<code>dir: 'auto'</code>; or <code>'rtl'</code> / <code>'ltr'</code>);
   the chart keeps time running left to right.
@@ -1513,7 +1559,7 @@ grid.setLayout('1x2')`}</code></pre>
 
 <p>
   Layouts, the same for <code>ChartGrid</code> and <code>ChartWidgetGrid</code>.
-  Plain grids are named rows × columns (<code>'1x2'</code> is one row of two): <code>'1x1'</code>, <code>'1x2'</code>, <code>'2x1'</code>, <code>'1x3'</code>, <code>'3x1'</code>, <code>'2x2'</code>, <code>'1x4'</code>, <code>'4x1'</code>, <code>'2x3'</code>, <code>'3x2'</code>, <code>'2x4'</code>, <code>'3x3'</code>.
+  Plain grids are named rows × columns (<code>'1x2'</code> is one row of two): <code>'1x1'</code>, <code>'1x2'</code>, <code>'2x1'</code>, <code>'1x3'</code>, <code>'3x1'</code>, <code>'2x2'</code>, <code>'1x4'</code>, <code>'4x1'</code>, <code>'2x3'</code>, <code>'3x2'</code>, <code>'2x4'</code>, <code>'3x3'</code>, <code>'2x5'</code>, <code>'2x6'</code>, <code>'3x4'</code>, <code>'4x4'</code>.
   The others have one large chart: <code>'1+2'</code> and <code>'1+3'</code> (large on the left, two or three
   stacked on the right), <code>'2+1'</code> (two stacked on the left, large on the right),
   <code>'1/2'</code> and <code>'1/3'</code> (large on top, two or three below), <code>'2/1'</code> (two on top, wide below).
@@ -1522,4 +1568,7 @@ grid.setLayout('1x2')`}</code></pre>
   others, the <code>areas</code> its charts take (<code>[col, row, colSpan, rowSpan]</code>, in chart order).
   The bar of a <code>ChartWidgetGrid</code> shows the layout in use as one button that opens a picker
   of them, a row for each chart count; <code>layoutChoices</code> narrows what it offers.
+  With many charts across, each widget's toolbar gives way to its width: its buttons go under “more”,
+  then its dividers go and Compare, the symbol's info and Indicators follow them there, so the symbol's
+  name stays on the bar; the status bar's clock drops its zone when “more” has no room beside it.
 </p>

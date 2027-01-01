@@ -796,10 +796,10 @@ chart.setDepthStale(false);
 
 ## Small charts around the chart: a book's depth, an equity curve, a gauge
 
-Every finance chart takes `theme`, `font`, `locale` (a BCP 47 tag for numbers and dates) and `ariaLabel`, and has `setOptions`, `setTheme` and `destroy`. Text is in the system's sans face unless `font` names another.
+Every finance chart takes `theme`, `font`, `locale` (a BCP 47 tag for numbers and dates) and `ariaLabel`, and has `setOptions`, `setTheme` and `destroy`. Text is in the system's sans face unless `font` names another. `entrance: true` (off by default, `PerformanceDashboard` too) brings the chart in once as it is first drawn: bars grow, a donut turns open, a line opens from left to right. `emptyText: 'No trades yet'` is written in the middle of a chart with nothing to show; without it an empty chart is blank.
 
 ```ts
-import { DepthChart, EquityCurveChart, WaterfallChart, GaugeChart, SparklineChart, ScatterChart, PerformanceDashboard } from '@tradecanvas/chart';
+import { DepthChart, EquityCurveChart, WaterfallChart, GaugeChart, SparklineChart, ScatterChart, PerformanceDashboard, findDrawdowns, type EquityPoint } from '@tradecanvas/chart';
 
 const el = (id: string) => document.getElementById(id)!;
 
@@ -828,6 +828,22 @@ const priced = new EquityCurveChart(el('structure'), {
   bands: [{ from: 38_900, to: 44_100, label: 'Premium', color: 'rgba(232, 80, 91, 0.10)' }],
 });
 priced.setOptions({ levels: [{ value: 42_000, label: 'CHoCH' }] });
+
+// A portfolio's drawdowns, clicked: marks are lines up the plot at moments, spans tint stretches of time, onPointClick gives
+// the point the readout gives, findDrawdowns lists the falls ({ from, peak, lowTime, low, to: null while not made good, depthPct }).
+declare const account: EquityPoint[];
+declare const rebalances: number[];
+const falls = findDrawdowns(account, { minDepthPct: 5 });
+const portfolio = new EquityCurveChart(el('portfolio'), {
+  data: account,
+  drawdown: true,
+  marks: rebalances.map((time) => ({ time, label: 'Rebalance' })),
+  onPointClick: ({ time }) => {
+    const fall = falls.find((f) => time >= f.from && time <= (f.to ?? Infinity));
+    portfolio.setOptions({ spans: fall ? [{ from: fall.from, to: fall.to, label: `${fall.depthPct.toFixed(1)}%` }] : [] });
+    // What each position lost in it is your own data: show it in a WaterfallChart.
+  },
+});
 
 // Steps to a total. A bar with no `type` is a step up or down; `total` and `subtotal` start from zero.
 new WaterfallChart(el('pnl'), {
@@ -2002,7 +2018,7 @@ arrangement and the sync, and saves the whole grid as a named layout.
 
 Both grids take the same layouts. Plain ones are rows × columns: `'1x1'`,
 `'1x2'` (one row of two), `'2x1'`, `'1x3'`, `'3x1'`, `'2x2'`, `'1x4'`, `'4x1'`,
-`'2x3'`, `'3x2'`, `'2x4'`, `'3x3'`. The others have one large chart: `'1+2'`
+`'2x3'`, `'3x2'`, `'2x4'`, `'3x3'`, `'2x5'`, `'2x6'`, `'3x4'`, `'4x4'`. The others have one large chart: `'1+2'`
 and `'1+3'` (large on the left), `'2+1'` (large on the right), `'1/2'` and
 `'1/3'` (large on top), `'2/1'` (wide at the bottom). The large chart is the
 first, except in `'2+1'` and `'2/1'`, where it is the last. `GRID_SHAPES`

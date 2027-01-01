@@ -1,6 +1,6 @@
-import type { DrawingState, Point, ViewportState } from '@tradecanvas/commons';
+import type { DrawingState, Point, ScreenArea, ViewportState } from '@tradecanvas/commons';
 import { DrawingBase } from '../DrawingBase.js';
-import { formatDrawingPrice, fillLevelLabel } from './labels.js';
+import { areLevelPricesOnAxis, formatDrawingPrice, fillLevelLabel } from './labels.js';
 import { handleRadius, readableText } from '../drawingLook.js';
 import { drawLineText, TextHitCache } from './lineText.js';
 import { SHOW_PRICE_OPTION } from './options.js';
@@ -19,6 +19,12 @@ export class HorizontalRayTool extends DrawingBase {
     return [state.anchors[0].price];
   }
 
+  /** Its price, from its point on to the right. */
+  override area(state: DrawingState, viewport: ViewportState): ScreenArea | null {
+    const area = this.areaBy(this.anchorPixels(state, viewport), state, true);
+    return area && { ...area, right: Infinity };
+  }
+
   render(ctx: CanvasRenderingContext2D, state: DrawingState, viewport: ViewportState, selected: boolean): void {
     // Words not drawn this time (no text, the line off the plot or its points together) are not there to click.
     this.texts.set(state.id, null);
@@ -32,7 +38,8 @@ export class HorizontalRayTool extends DrawingBase {
 
     // The text first: the price label keeps clear of it.
     this.texts.set(state.id, drawLineText(ctx, state.style, anchor, { x: chartRect.x + chartRect.width, y }, chartRect));
-    if (this.option<boolean>(state, 'showPrice')) {
+    // None where the price axis has it.
+    if (this.option<boolean>(state, 'showPrice') && !areLevelPricesOnAxis()) {
       ctx.fillStyle = readableText(state.style.color);
       // Past the handle at its start, so a selected ray's ring doesn't cover its first digit.
       const start = anchor.x + handleRadius(state.style.lineWidth);

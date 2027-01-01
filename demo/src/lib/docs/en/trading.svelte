@@ -44,8 +44,10 @@ new ChartWidget(host, { chartOptions: { features: { tradingContextMenu: true } }
 <p>
   Each line has a tag at its right end, by the price axis. The entry's gives the quantity, the side
   and the open profit or loss, then <strong>⇅</strong> and <strong>×</strong>; the stop's and the target's say
-  what the position would make or lose there. Every price is on the axis too. Tags that would cover each other
-  stand side by side, and the badges on the axis move apart. Drag a stop or a target by its line or by its tag.
+  what the position would make or lose there. Point at a tag, or tap it, and it says its price, the crosshair's line and price out of its way; while a line is
+  dragged its price is on the axis. Tags that would cover each other stand side by side.
+  <code>setTradingConfig({'{'} axisPrices: 'always' {'}'})</code> keeps every one of these prices on the axis, for a chart
+  that is read or saved as a picture with no pointer over it. Drag a stop or a target by its line or by its tag.
 </p>
 <p>
   A position with no stop-loss or no take-profit has an <strong>SL</strong> or a <strong>TP</strong> button on its
@@ -83,7 +85,7 @@ chart.setIndicatorsVisible(ids, false)   // several indicators at once, one undo
 
 <p>
   The order's tag gives its quantity and its kind (<code>0.25</code>, <code>Sell limit</code>), then
-  <strong>×</strong> to cancel it; its tag on the price axis carries the price, written as the axis writes it.
+  <strong>×</strong> to cancel it; pointed at, or tapped, it says its price too, written as the axis writes it.
   An order that opens with a stop and a target shows them as dotted lines, with what they would make. Drag the
   line, or its tag, to modify; subscribe via <code>chart.on('orderModify', ...)</code>.
 </p>
@@ -575,6 +577,33 @@ chart.getRealisedPnl()  // every fill's P&L since the last clearFills
 chart.clearFills()
 chart.setTradingConfig({ fillMarks: false })  // no marks`}</code></pre>
 
+<h3>Three fills in one five-minute candle</h3>
+<p>
+  Start with a fresh chart with trading enabled and no broker connected. The first candle runs from
+  14:30 to 14:35 UTC. In that interval the journal records one entry for two units and two exits for
+  one unit each.
+</p>
+<pre><code>{`const start = Date.UTC(2025, 0, 6, 14, 30)
+const minute = 60_000
+chart.setData([
+  { time: start,              open: 100, high: 104, low: 99,  close: 103, volume: 80 },
+  { time: start + 5 * minute, open: 103, high: 105, low: 101, close: 104, volume: 60 },
+])
+chart.clearFills()
+chart.addFill({ orderId: 'entry', side: 'buy',  price: 100, quantity: 2, time: start + minute })
+chart.addFill({ orderId: 'exit1', side: 'sell', price: 102, quantity: 1, time: start + 2 * minute })
+chart.addFill({ orderId: 'exit2', side: 'sell', price: 103, quantity: 1, time: start + 4 * minute })
+
+chart.getFills().map(({ time, side, price, quantity }) => [
+  new Date(time).toISOString().slice(11, 16), side, price, quantity,
+])
+// [['14:31', 'buy', 100, 2], ['14:32', 'sell', 102, 1], ['14:34', 'sell', 103, 1]]`}</code></pre>
+<p>
+  The candle summarizes market prices for five minutes. The fills keep their individual times, sides,
+  prices and quantities. Marks on the same candle can overlap, so use <code>getFills()</code> to count
+  the executions and check the two exits.
+</p>
+
 <h2>Right-click menus and the “+” by the price axis</h2>
 <p>
   A right-click on the chart emits <code>chartContextMenu</code> with the part that was
@@ -963,7 +992,8 @@ chart.on('signalMarkerClick', (e) => openSignal(e.payload.marker))`}</code></pre
 <h2>Marks</h2>
 <p>
   What happened at a time (a headline, an earnings date, a dividend, a split) as a small badge at
-  the foot of the price pane, on the bar that holds its time. The pointer over a badge reads its
+  the foot of the price pane, on the bar that holds its time: a ring and a letter in its colour,
+  filled under the pointer. The pointer over a badge reads its
   title and text; badges that would overlap gather into one with a count. A replay shows each
   mark as it reaches it. Renko, Kagi, line break, point &amp; figure and range bars draw none: their
   bars are not times.

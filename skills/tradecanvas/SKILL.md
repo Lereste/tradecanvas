@@ -36,7 +36,8 @@ also works on a widget.
    in time order, one per time (of two at a time, the last given is kept).
    `time` may be milliseconds or seconds: the unit is decided once per series
    from its newest bar (from 1e11 up it is milliseconds, below it seconds), so
-   keep one unit per series.
+   keep one unit per series. Times you give the chart (drawing anchors, signal
+   markers, marks, trades, `setVisibleRange`) may be in either unit.
    The time and the prices are numbers: a bar with a price as text (`"101.5"`,
    as an exchange's JSON gives it) is left out, so convert first (`Number(text)`).
    `setData` says in the console how many bars it left out; `chart.getData().length`
@@ -244,7 +245,8 @@ with `updateDrawing(id, { intervals })`, null for all) shows only there: `isDraw
 Trend lines, rays and extended lines take a middle point and stats (`showPriceRange`,
 `showBarsRange`, `showDateRange`, `showAngle`, `alwaysShowStats`, `statsPosition`).
 `riskReward` is a Long/Short position sized from `accountSize` and `risk`, which plays the trade out over
-the bars in its span (`showOutcome: false` turns that off); `positionLevels(drawing)`
+the bars in its span (`showOutcome: false` turns that off) and shows its quantity, target, stop and result
+while selected or under the pointer (`alwaysShowStats: true`: always); `positionLevels(drawing)`
 (from `@tradecanvas/chart`) reads it as a trade (`side`, `entry`, `stopLoss`, `takeProfit`, an
 unrounded `quantity` above zero with its `quantityDecimals`, `riskAmount`, `rewardAmount`,
 `riskReward`), or `null` (another drawing, no risk set, a stop on the entry): work an order out
@@ -259,7 +261,7 @@ or a callout also `textAlign` ('left' | 'center' | 'right'), `textBackground` (i
 Lines and boxes (`trendLine`, `ray`, `extendedLine`, `infoLine`, `trendAngle`, `arrow`,
 `horizontalLine`, `horizontalRay`, `verticalLine`, `rectangle`) take `style.text` too, placed with
 `textAlign` (end or middle) and `textVAlign` ('top' | 'middle' | 'bottom'); don't add a separate
-`text` drawing beside a line to label it. `showPrice: false` hides a horizontal line's price,
+`text` drawing beside a line to label it. A horizontal line's price is on the price axis; `showPrice: false` hides it,
 `showTime: true` shows a vertical line's time, and Fibonacci tools take `trendLine` and `oneColor`.
 `signpost` and `balloon` mark a bar with a text; `anchoredText` and `anchoredNote` stay at a place on the
 screen (anchors are shares of the plot, `{ time: 0.5, price: 0.25 }` halfway across, a quarter down).
@@ -282,7 +284,8 @@ A tool of your own (`registerPlugin({ kind: 'drawing', plugin })`) is named by i
 (`setDrawingTool('targetLine')`, `addDrawing`); `BuiltInDrawingToolType` lists the built-in ones.
 Positions and orders get a tag at the right end of their lines (quantity, side, open profit;
 what a stop or a target would make) with × and ⇅ (`setTradingConfig({ lineButtons })`), and
-their prices on the axis; a press on an order's, a stop's or a target's tag drags its line.
+their prices when pointed at or dragged (`setTradingConfig({ axisPrices: 'always' })` keeps
+them on the price axis); a press on an order's, a stop's or a target's tag drags its line.
 
 ## Signals, trades and replay
 
@@ -410,8 +413,13 @@ slots, tighter margins); `chart.setDensity`. One part alone: `barLayout: 'golden
 (a 2 px gap), `chart.setBarLayout`; `rightMargin`. In the widget `ui: { density }` sets its chart too: `'comfortable'`
 (default), `'classic'` (the widget as before 2.0, to the pixel), `'compact'` (smaller controls, classic bars),
 `'spacious'`, `'airy'` (spacious with sans figures).
+`entrance: true` brings the chart's first bars in from left to right, once, over half a second. Off by default in `Chart`,
+on in the widget: `chartOptions: { entrance: false }` has the bars there at once.
 The legend's rows sit on a see-through ground (`setLegend({ ground: false })`
 leaves it out; the widget's indicator rows: the CSS variable `--tcw-legend-ground`).
+Its four prices are in the bar's colour (`legend.upColor`, `legend.downColor`). On a touch screen too narrow for
+them it shows the close and the change alone, on one line, until a bar is under the crosshair; `setLegend({ briefOnTouch: false })`
+wraps all four there.
 
 One part of the look apart from the theme: `chart.applyOverrides({ 'grid.vertical.visible': false,
 'series.candlestick.upColor': '#26a69a' })` (every key and its kind in

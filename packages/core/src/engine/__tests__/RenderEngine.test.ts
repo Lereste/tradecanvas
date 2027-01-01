@@ -285,6 +285,43 @@ describe('RenderEngine — two canvases', () => {
     expect(order).toEqual(['background', 'series', 'bars', 'front']);
   });
 
+  describe('the last price’s line and tag', () => {
+    const bars = [
+      { time: 1, open: 10, high: 12, low: 9, close: 11, volume: 1 },
+      { time: 2, open: 11, high: 11, low: 8, close: 9, volume: 1 },
+    ];
+    function told(renderer: Record<string, unknown> | null, data = bars): unknown[] {
+      const { ctx } = makeContext();
+      ctx.data = data;
+      ctx.chartRenderer = renderer as unknown as RenderContext['chartRenderer'];
+      const given: unknown[] = [];
+      ctx.currentPriceLine = {
+        renderLine: (...args: unknown[]) => given.push(args[4]),
+        renderTag: (...args: unknown[]) => given.push(args[4]),
+        isVisible: () => false,
+        getPrice: () => null,
+        getTag: () => null,
+      } as unknown as RenderContext['currentPriceLine'];
+      engine.setRenderContext(ctx);
+      engine.start();
+      runFrame();
+      return given;
+    }
+
+    it('are told how the series draws its newest bar, whose colour they take', () => {
+      const asked: unknown[] = [];
+      const given = told({ render: () => undefined, rises: (data: unknown, index: number) => { asked.push([data, index]); return false; } });
+      expect(given).toEqual([false, false]);
+      expect(asked[0]).toEqual([bars, 1]);
+    });
+
+    it('are told nothing by a series with no bars in two colours (a line), by none shown, or with no bars yet', () => {
+      expect(told({ render: () => undefined })).toEqual([undefined, undefined]);
+      expect(told(null)).toEqual([undefined, undefined]);
+      expect(told({ render: () => undefined, rises: () => true }, [])).toEqual([undefined, undefined]);
+    });
+  });
+
   it('draws the last price, bid, ask, high and low lines under the order and position labels, and their axis tags over them', () => {
     const { ctx } = makeContext();
     const order: string[] = [];
@@ -1051,8 +1088,11 @@ describe('RenderEngine — the price limits’ colours', () => {
     }
   });
 
-  /** The figures written on the price axis (not the names on the lines) with the last price at `last`, and each one's font. */
-  function axisFigures(last: number, overrides: Record<string, unknown>): { text: string; font: string }[] {
+  /**
+   * The figures written on the price axis (not the names on the lines) with the last price at `last`, each
+   * one's font, and whether the last price's own tag wrote it (`lastPrice`): its font is a limit's too.
+   */
+  function axisFigures(last: number, overrides: Record<string, unknown>): { text: string; font: string; lastPrice: boolean }[] {
     const { ctx } = makeContext();
     ctx.theme = resolveChartTheme(DARK_THEME, 'candlestick', overrides as never) as Theme;
     ctx.priceLimits = { ceiling: 99_800, floor: 98_100, reference: 98_937 };
@@ -1060,13 +1100,19 @@ describe('RenderEngine — the price limits’ colours', () => {
     ctx.viewport = { ...ctx.viewport, priceRange: { min: 96_000, max: 102_000 } };
     const line = new CurrentPriceLine();
     line.setPrice(last, 98_937);
+    let writing = false;
+    const renderTag = line.renderTag.bind(line);
+    line.renderTag = (...args: Parameters<CurrentPriceLine['renderTag']>) => {
+      writing = true;
+      try { return renderTag(...args); } finally { writing = false; }
+    };
     ctx.currentPriceLine = line;
     engine.setRenderContext(ctx);
     engine.start();
     engine.requestRender(LayerType.Main);
     const layer = engine.layerManager.getLayer(LayerType.Main)!.ctx;
-    const figures: { text: string; font: string }[] = [];
-    layer.fillText = (text: string) => { if (!/^[A-Z]/.test(text)) figures.push({ text, font: layer.font }); };
+    const figures: { text: string; font: string; lastPrice: boolean }[] = [];
+    layer.fillText = (text: string) => { if (!/^[A-Z]/.test(text)) figures.push({ text, font: layer.font, lastPrice: writing }); };
     runFrame();
     return figures;
   }
@@ -1078,8 +1124,10 @@ describe('RenderEngine — the price limits’ colours', () => {
       expect(count(axisFigures(last, {}), text), `${text} off`).toBe(2);
       const on = axisFigures(last, { 'lastPrice.limitColors': true });
       expect(count(on, text), `${text} on`).toBe(1);
-      // The one left is the last price's, in its bold.
-      expect(on.find((f) => f.text === text)!.font).toContain('bold');
+      // The one left is the last price's own tag, plain as every figure on the axis is.
+      const left = on.find((f) => f.text === text)!;
+      expect(left.lastPrice, text).toBe(true);
+      expect(left.font, text).not.toMatch(/bold|\d00 /);
       // The other two limits keep their tags.
       for (const other of ['99,800.00', '98,100.00', '98,937.00']) if (other !== text) expect(count(on, other), `${other} beside ${text}`).toBe(1);
     }
@@ -1130,6 +1178,11 @@ describe('RenderEngine — overlay value tags on the price axis', () => {
 
   it('writes them as prices on a regular scale', () => {
     expect(tagTexts({})).toContain('110.00');
+  });
+
+  it('writes them in the decimals the price has: the market’s, or as many as a small price needs', () => {
+    expect(tagTexts({ pricePrecision: 0 })).toContain('110');
+    expect(tagTexts({ pricePrecision: 4 })).toContain('110.0000');
   });
 
   it('writes them in percent on a percent scale, and indexed on an indexed one, as the scale reads', () => {
@@ -1272,6 +1325,72 @@ describe('RenderEngine — a pane’s scale', () => {
     expect(onPane.map((w) => w.text)).not.toContain('0');
     expect(onPane.map((w) => w.text)).not.toContain('100');
   });
+
+  it('leaves out a label a value’s tag would half cover', () => {
+    const written = (value: number | null) => {
+      const { ctx } = makeContext();
+      const pane = { x: 0, y: 200, width: 300, height: 100 };
+      ctx.panels = [{ instanceId: 'rsi', rect: pane, viewport: { ...ctx.viewport, chartRect: pane, priceRange: { min: 0, max: 100 } } as ViewportState }];
+      ctx.indicatorEngine = {
+        ...fakeIndicators([]), getLatestValues: () => (value === null ? [] : [{ value, color: '#f00' }]),
+      } as unknown as RenderContext['indicatorEngine'];
+      engine.setRenderContext(ctx);
+      engine.start();
+      const texts: string[] = [];
+      engine.layerManager.getLayer(LayerType.Main)!.ctx.fillText = ((text: string) => texts.push(text)) as CanvasRenderingContext2D['fillText'];
+      engine.requestRender();
+      runFrame();
+      return texts;
+    };
+    expect(written(null)).toContain('50');
+    expect(written(56)).toContain('56.00');
+    expect(written(56)).not.toContain('50');
+    expect(written(80)).toContain('50');
+  });
+});
+
+describe('RenderEngine: a pane’s divider under the pointer', () => {
+  type Lit = NonNullable<RenderContext['litDivider']>;
+  /** The rects filled in the band's colour with `lit` the divider to light: [x, y, width, height]. */
+  function bands(lit: Lit | null | undefined, paneAt: { x: number; y: number; width: number; height: number }): number[][] {
+    const { ctx } = makeContext();
+    ctx.panels = [{ instanceId: 'rsi', rect: paneAt, viewport: { ...ctx.viewport, chartRect: paneAt, priceRange: { min: 0, max: 100 } } as ViewportState }];
+    ctx.litDivider = lit;
+    ctx.theme = { ...ctx.theme, text: '#d0d0d0' };
+    engine.setRenderContext(ctx);
+    engine.start();
+    const filled: number[][] = [];
+    for (const type of [LayerType.Background, LayerType.Main, LayerType.Panel, LayerType.Overlay, LayerType.UI, LayerType.Hover]) {
+      const layer = engine.layerManager.getLayer(type);
+      if (!layer) continue;
+      const target = layer.ctx;
+      target.fillRect = ((x: number, y: number, w: number, h: number) => { if (String(target.fillStyle).startsWith('rgba(208')) filled.push([x, y, w, h]); }) as CanvasRenderingContext2D['fillRect'];
+    }
+    runFrame();
+    return filled;
+  }
+  const under = { x: 0, y: 200, width: 300, height: 100 };
+
+  it('is lit by a band about the pane’s bar, for a pane under the chart', () => {
+    // The divider is the 4 px about the pane's top; its bar is drawn from 200 to 203: the band 9 px about the bar.
+    expect(bands({ rect: { x: 0, y: 198, width: 300, height: 4 }, orientation: 'horizontal' }, under)).toEqual([[0, 197, 300, 9]]);
+  });
+
+  it('is lit at a top pane’s lower edge, where it is dragged, not at the pane’s top', () => {
+    const over = { x: 0, y: 0, width: 300, height: 60 };
+    // No pane starts at this line: the band is about the line itself.
+    expect(bands({ rect: { x: 0, y: 58, width: 300, height: 4 }, orientation: 'horizontal' }, over)).toEqual([[0, 56, 300, 9]]);
+  });
+
+  it('is lit along a side pane’s edge by an upright band', () => {
+    const side = { x: 0, y: 0, width: 80, height: 300 };
+    expect(bands({ rect: { x: 78, y: 0, width: 4, height: 320 }, orientation: 'vertical' }, side)).toEqual([[76, 0, 9, 320]]);
+  });
+
+  it('has no band at rest', () => {
+    expect(bands(null, under)).toEqual([]);
+    expect(bands(undefined, under)).toEqual([]);
+  });
 });
 
 describe('RenderEngine — the crosshair in the panes', () => {
@@ -1380,3 +1499,68 @@ describe('RenderEngine — the frame on a context of the caller’s', () => {
   });
 });
 
+describe('RenderEngine.setEntrance', () => {
+  const BAR = { time: 1, open: 1, high: 1, low: 1, close: 1, volume: 1 };
+  let animated: HTMLCanvasElement[];
+  let clips: string[];
+  const cancel = vi.fn();
+
+  beforeEach(() => {
+    animated = [];
+    clips = [];
+    cancel.mockClear();
+    // jsdom has no page timeline, and animates nothing.
+    Object.defineProperty(document, 'timeline', { configurable: true, value: { currentTime: 0 } });
+    HTMLCanvasElement.prototype.animate = function (this: HTMLCanvasElement, keyframes) {
+      animated.push(this);
+      clips.push(String((keyframes as Keyframe[])[0].clipPath));
+      return { startTime: 0, cancel, onfinish: null, effect: null } as unknown as Animation;
+    };
+  });
+  afterEach(() => {
+    delete (HTMLCanvasElement.prototype as { animate?: unknown }).animate;
+    delete (document as { timeline?: unknown }).timeline;
+  });
+
+  const draw = (data: DataSeries): void => {
+    engine.setRenderContext({ ...makeContext().ctx, data });
+    engine.requestRender();
+    runFrame();
+  };
+
+  it('waits for the first bars, then opens the scene and leaves the top canvas whole', () => {
+    engine.setEntrance(true);
+    engine.start();
+    draw([]);
+    expect(animated).toEqual([]);
+    draw([BAR]);
+    draw([BAR, BAR]);
+    expect(animated).toEqual([container.querySelectorAll('canvas')[0]]);
+  });
+
+  it('covers the panes under the plot with it, and is put away with the chart', () => {
+    engine.setEntrance(true);
+    engine.start();
+    const { ctx } = makeContext();
+    const pane = { instanceId: 'rsi', rect: { x: 0, y: 205, width: 300, height: 95 }, viewport: ctx.viewport };
+    engine.setRenderContext({ ...ctx, data: [BAR], panels: [pane] });
+    engine.requestRender();
+    runFrame();
+    expect(clips[0]).toContain('0px 0px,300px 0px,300px 300px,0px 300px');
+    engine.destroy();
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not start on a frame drawn for a picture', () => {
+    engine.setEntrance(true);
+    engine.setRenderContext({ ...makeContext().ctx, data: [BAR] });
+    engine.renderNow();
+    expect(animated).toEqual([]);
+  });
+
+  it('plays nothing unless asked', () => {
+    engine.start();
+    draw([BAR]);
+    expect(animated).toEqual([]);
+  });
+});

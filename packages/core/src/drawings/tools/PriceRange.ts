@@ -1,6 +1,6 @@
-import type { DrawingState, Point, ViewportState } from '@tradecanvas/commons';
+import type { DrawingState, Point, ScreenArea, ViewportState } from '@tradecanvas/commons';
 import { DEFAULT_DRAWING_STYLE, withAlpha } from '@tradecanvas/commons';
-import { DrawingBase } from '../DrawingBase.js';
+import { DrawingBase, nearBoxEdge } from '../DrawingBase.js';
 import { drawPill, formatPriceChange, pillHeight, pillWidth } from './labels.js';
 import { FILL_ALPHA, drawingLook, keepOnPlot, roleFont } from '../drawingLook.js';
 import { fillMeasureHead } from './lineDecor.js';
@@ -17,6 +17,10 @@ const TAG_GAP = 6;
  */
 export class PriceRangeTool extends DrawingBase {
   descriptor = { type: 'priceRange' as const, name: 'Price Range', requiredAnchors: 2 };
+
+  override area(state: DrawingState, viewport: ViewportState): ScreenArea | null {
+    return this.areaBy(this.anchorPixels(state, viewport), state);
+  }
 
   render(ctx: CanvasRenderingContext2D, state: DrawingState, viewport: ViewportState, selected: boolean): void {
     if (state.anchors.length < 2) return;
@@ -68,5 +72,13 @@ export class PriceRangeTool extends DrawingBase {
     const x1 = Math.min(p1.x, p2.x), x2 = Math.max(p1.x, p2.x);
     const y1 = Math.min(p1.y, p2.y), y2 = Math.max(p1.y, p2.y);
     return point.x >= x1 - tolerance && point.x <= x2 + tolerance && point.y >= y1 - tolerance && point.y <= y2 + tolerance;
+  }
+
+  /** Its edge and the arrow up its middle: its fill is not a line to take it by. */
+  hitTestOutline(point: Point, state: DrawingState, viewport: ViewportState, tolerance: number): boolean {
+    if (!this.hitTest(point, state, viewport, tolerance)) return false;
+    const p1 = this.anchorToPixel(state.anchors[0], viewport);
+    const p2 = this.anchorToPixel(state.anchors[1], viewport);
+    return nearBoxEdge(point, p1, p2, tolerance) || Math.abs(point.x - (p1.x + p2.x) / 2) <= tolerance;
   }
 }

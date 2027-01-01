@@ -33,6 +33,7 @@ export type BuiltInDrawingToolType =
 export type DrawingToolType = BuiltInDrawingToolType | (string & {});
 
 export interface AnchorPoint {
+  /** Epoch milliseconds or seconds, whichever the bars are in; the chart keeps it in the bars' unit. */
   time: number;
   price: number;
 }
@@ -182,6 +183,14 @@ export interface DrawingDescriptor {
   axisSpan?: 'both' | 'price' | 'time' | 'none';
 }
 
+/** A part of the screen, in the plot's pixels; a side that has no end is infinite. */
+export interface ScreenArea {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
 export interface DrawingPlugin {
   descriptor: DrawingDescriptor;
   render(
@@ -203,6 +212,15 @@ export interface DrawingPlugin {
     tolerance: number,
   ): number;
   /**
+   * All that `render` can draw on: the drawing's lines, fills, labels and
+   * handles. While none of it is on the plot the drawing is neither drawn nor
+   * looked for under the pointer, so a chart with hundreds of drawings in its
+   * past stays quick. Too large only costs a little; too small cuts the
+   * drawing off early. Without it, or null, the drawing is always drawn. A
+   * tool that extends a built-in one and draws further than it says so here.
+   */
+  area?(state: DrawingState, viewport: ViewportState): ScreenArea | null;
+  /**
    * The drawing after handle `index` (from `hitTestAnchor`) is dragged to
    * `anchor`. Without it, the handle is anchor `index` and moves there. A
    * tool with handles that are not anchors (a position's target, say)
@@ -215,6 +233,20 @@ export interface DrawingPlugin {
    * of; null when it shows no text.
    */
   textBox?(state: DrawingState, viewport: ViewportState): { x: number; y: number; width: number; height: number } | null;
+  /**
+   * Whether `point` is on the drawing's lines or its text, its fill left
+   * out. A tool that fills an area tells it: a mouse's press inside the fill
+   * goes on to the chart, which is dragged under the shape, and only a
+   * finger takes the shape by its inside. Without it everything `hitTest`
+   * takes is taken by a mouse too.
+   */
+  hitTestOutline?(point: Point, state: DrawingState, viewport: ViewportState, tolerance: number): boolean;
+  /**
+   * The drawing's handles alone, as `render` draws them on a selected
+   * drawing. With it they show on the drawing under the pointer before it is
+   * selected, and a mouse's press on one reshapes the drawing straight away.
+   */
+  renderHandles?(ctx: CanvasRenderingContext2D, state: DrawingState, viewport: ViewportState): void;
   /**
    * The prices of the drawing's lines at `time` (what an alert on it
    * crosses), or null where it doesn't reach. Tools without it take no alerts.

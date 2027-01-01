@@ -52,16 +52,16 @@ export interface DashboardLabels {
 }
 
 export const DEFAULT_DASHBOARD_LABELS: Readonly<DashboardLabels> = Object.freeze({
-  equityCurve: 'Equity Curve',
+  equityCurve: 'Equity curve',
   drawdown: 'Drawdown',
-  monthlyReturns: 'Monthly Returns',
-  totalReturn: 'Total Return',
+  monthlyReturns: 'Monthly returns',
+  totalReturn: 'Total return',
   cagr: 'CAGR',
   sharpe: 'Sharpe',
   sortino: 'Sortino',
-  maxDrawdown: 'Max Drawdown',
-  winRate: 'Win Rate',
-  profitFactor: 'Profit Factor',
+  maxDrawdown: 'Max drawdown',
+  winRate: 'Win rate',
+  profitFactor: 'Profit factor',
   trades: 'Trades',
 });
 
@@ -92,6 +92,59 @@ export function computeDrawdownCurve(curve: ReadonlyArray<EquitySample>): Equity
     const dd = peak > 0 ? (p.equity / peak - 1) * 100 : 0;
     return { time: p.time, value: dd };
   });
+}
+
+/** One fall of a curve from a peak, until it is back at that peak. */
+export interface Drawdown {
+  /** When it began: the last time the curve stood at the peak. */
+  from: number;
+  /** The value it fell from. */
+  peak: number;
+  /** When it was deepest. */
+  lowTime: number;
+  /** The value at its deepest. */
+  low: number;
+  /** When the curve was back at the peak or over it; `null` while it is not. */
+  to: number | null;
+  /** How far it fell, in percent of the peak: -25 is a quarter, as `computeDrawdownCurve` gives it. */
+  depthPct: number;
+}
+
+export interface FindDrawdownsOptions {
+  /** Leave out falls shallower than this, in percent: `5` or `-5` keeps those of five percent and more. Default: every fall. */
+  minDepthPct?: number;
+}
+
+/** What a fall of exactly `minDepthPct` may come out short by, in percent. */
+const DEPTH_ROUNDING = 1e-9;
+
+/**
+ * The falls of a curve from its peaks, in order of time: what a drawdown
+ * panel shows, one by one, to list them, tint one (an `EquityCurveChart`'s
+ * `spans`) or find the one a click is in. Takes a chart's points or a
+ * backtest's equity samples.
+ */
+export function findDrawdowns(curve: ReadonlyArray<EquitySample | EquityPoint>, { minDepthPct = 0 }: FindDrawdownsOptions = {}): Drawdown[] {
+  const points = curve
+    .map((p) => ({ time: p.time, value: 'equity' in p ? p.equity : p.value }))
+    .filter((p) => Number.isFinite(p.time) && Number.isFinite(p.value))
+    .sort((a, b) => a.time - b.time);
+  const falls: Drawdown[] = [];
+  let top: { time: number; value: number } | null = null;
+  let fall: Drawdown | null = null;
+  for (const { time, value } of points) {
+    if (top === null || value >= top.value) {
+      if (fall) falls.push({ ...fall, to: time });
+      fall = null;
+      top = { time, value };
+      continue;
+    }
+    // A share of a peak at or under zero says nothing.
+    if (top.value <= 0 || (fall && value >= fall.low)) continue;
+    fall = { from: top.time, peak: top.value, lowTime: time, low: value, to: null, depthPct: ((value - top.value) / top.value) * PERCENT };
+  }
+  if (fall) falls.push(fall);
+  return falls.filter((f) => -f.depthPct >= Math.abs(minDepthPct) - DEPTH_ROUNDING);
 }
 
 /**
@@ -160,16 +213,17 @@ export function dashboardLabels(labels: Partial<DashboardLabels> = {}): Dashboar
   return { ...DEFAULT_DASHBOARD_LABELS, ...given };
 }
 
+/** The headline figures. Only a gain or a loss of money has a direction's colour: a ratio has none. */
 export function selectKeyStats(metrics: RiskMetricsLike, labels: Partial<DashboardLabels> = {}): DashboardStat[] {
   const l = dashboardLabels(labels);
   return [
     { label: l.totalReturn, value: pct(metrics.totalReturnPct * PERCENT), tone: tone(metrics.totalReturnPct) },
     { label: l.cagr, value: pct(metrics.cagr * PERCENT), tone: tone(metrics.cagr) },
-    { label: l.sharpe, value: metrics.sharpe.toFixed(2), tone: tone(metrics.sharpe) },
-    { label: l.sortino, value: metrics.sortino.toFixed(2), tone: tone(metrics.sortino) },
+    { label: l.sharpe, value: metrics.sharpe.toFixed(2), tone: 'neutral' },
+    { label: l.sortino, value: metrics.sortino.toFixed(2), tone: 'neutral' },
     { label: l.maxDrawdown, value: pct(-Math.abs(metrics.maxDrawdownPct) * PERCENT), tone: 'negative' },
     { label: l.winRate, value: `${(metrics.winRate * PERCENT).toFixed(1)}%`, tone: 'neutral' },
-    { label: l.profitFactor, value: Number.isFinite(metrics.profitFactor) ? metrics.profitFactor.toFixed(2) : '∞', tone: tone(metrics.profitFactor - 1) },
+    { label: l.profitFactor, value: Number.isFinite(metrics.profitFactor) ? metrics.profitFactor.toFixed(2) : '∞', tone: 'neutral' },
     { label: l.trades, value: String(metrics.trades), tone: 'neutral' },
   ];
 }

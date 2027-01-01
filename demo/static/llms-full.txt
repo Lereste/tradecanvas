@@ -85,7 +85,8 @@ also works on a widget.
    in time order, one per time (of two at a time, the last given is kept).
    `time` may be milliseconds or seconds: the unit is decided once per series
    from its newest bar (from 1e11 up it is milliseconds, below it seconds), so
-   keep one unit per series.
+   keep one unit per series. Times you give the chart (drawing anchors, signal
+   markers, marks, trades, `setVisibleRange`) may be in either unit.
    The time and the prices are numbers: a bar with a price as text (`"101.5"`,
    as an exchange's JSON gives it) is left out, so convert first (`Number(text)`).
    `setData` says in the console how many bars it left out; `chart.getData().length`
@@ -293,7 +294,8 @@ with `updateDrawing(id, { intervals })`, null for all) shows only there: `isDraw
 Trend lines, rays and extended lines take a middle point and stats (`showPriceRange`,
 `showBarsRange`, `showDateRange`, `showAngle`, `alwaysShowStats`, `statsPosition`).
 `riskReward` is a Long/Short position sized from `accountSize` and `risk`, which plays the trade out over
-the bars in its span (`showOutcome: false` turns that off); `positionLevels(drawing)`
+the bars in its span (`showOutcome: false` turns that off) and shows its quantity, target, stop and result
+while selected or under the pointer (`alwaysShowStats: true`: always); `positionLevels(drawing)`
 (from `@tradecanvas/chart`) reads it as a trade (`side`, `entry`, `stopLoss`, `takeProfit`, an
 unrounded `quantity` above zero with its `quantityDecimals`, `riskAmount`, `rewardAmount`,
 `riskReward`), or `null` (another drawing, no risk set, a stop on the entry): work an order out
@@ -308,7 +310,7 @@ or a callout also `textAlign` ('left' | 'center' | 'right'), `textBackground` (i
 Lines and boxes (`trendLine`, `ray`, `extendedLine`, `infoLine`, `trendAngle`, `arrow`,
 `horizontalLine`, `horizontalRay`, `verticalLine`, `rectangle`) take `style.text` too, placed with
 `textAlign` (end or middle) and `textVAlign` ('top' | 'middle' | 'bottom'); don't add a separate
-`text` drawing beside a line to label it. `showPrice: false` hides a horizontal line's price,
+`text` drawing beside a line to label it. A horizontal line's price is on the price axis; `showPrice: false` hides it,
 `showTime: true` shows a vertical line's time, and Fibonacci tools take `trendLine` and `oneColor`.
 `signpost` and `balloon` mark a bar with a text; `anchoredText` and `anchoredNote` stay at a place on the
 screen (anchors are shares of the plot, `{ time: 0.5, price: 0.25 }` halfway across, a quarter down).
@@ -331,7 +333,8 @@ A tool of your own (`registerPlugin({ kind: 'drawing', plugin })`) is named by i
 (`setDrawingTool('targetLine')`, `addDrawing`); `BuiltInDrawingToolType` lists the built-in ones.
 Positions and orders get a tag at the right end of their lines (quantity, side, open profit;
 what a stop or a target would make) with × and ⇅ (`setTradingConfig({ lineButtons })`), and
-their prices on the axis; a press on an order's, a stop's or a target's tag drags its line.
+their prices when pointed at or dragged (`setTradingConfig({ axisPrices: 'always' })` keeps
+them on the price axis); a press on an order's, a stop's or a target's tag drags its line.
 
 ## Signals, trades and replay
 
@@ -459,8 +462,13 @@ slots, tighter margins); `chart.setDensity`. One part alone: `barLayout: 'golden
 (a 2 px gap), `chart.setBarLayout`; `rightMargin`. In the widget `ui: { density }` sets its chart too: `'comfortable'`
 (default), `'classic'` (the widget as before 2.0, to the pixel), `'compact'` (smaller controls, classic bars),
 `'spacious'`, `'airy'` (spacious with sans figures).
+`entrance: true` brings the chart's first bars in from left to right, once, over half a second. Off by default in `Chart`,
+on in the widget: `chartOptions: { entrance: false }` has the bars there at once.
 The legend's rows sit on a see-through ground (`setLegend({ ground: false })`
 leaves it out; the widget's indicator rows: the CSS variable `--tcw-legend-ground`).
+Its four prices are in the bar's colour (`legend.upColor`, `legend.downColor`). On a touch screen too narrow for
+them it shows the close and the change alone, on one line, until a bar is under the crosshair; `setLegend({ briefOnTouch: false })`
+wraps all four there.
 
 One part of the look apart from the theme: `chart.applyOverrides({ 'grid.vertical.visible': false,
 'series.candlestick.upColor': '#26a69a' })` (every key and its kind in
@@ -1336,10 +1344,10 @@ chart.setDepthStale(false);
 
 ## Small charts around the chart: a book's depth, an equity curve, a gauge
 
-Every finance chart takes `theme`, `font`, `locale` (a BCP 47 tag for numbers and dates) and `ariaLabel`, and has `setOptions`, `setTheme` and `destroy`. Text is in the system's sans face unless `font` names another.
+Every finance chart takes `theme`, `font`, `locale` (a BCP 47 tag for numbers and dates) and `ariaLabel`, and has `setOptions`, `setTheme` and `destroy`. Text is in the system's sans face unless `font` names another. `entrance: true` (off by default, `PerformanceDashboard` too) brings the chart in once as it is first drawn: bars grow, a donut turns open, a line opens from left to right. `emptyText: 'No trades yet'` is written in the middle of a chart with nothing to show; without it an empty chart is blank.
 
 ```ts
-import { DepthChart, EquityCurveChart, WaterfallChart, GaugeChart, SparklineChart, ScatterChart, PerformanceDashboard } from '@tradecanvas/chart';
+import { DepthChart, EquityCurveChart, WaterfallChart, GaugeChart, SparklineChart, ScatterChart, PerformanceDashboard, findDrawdowns, type EquityPoint } from '@tradecanvas/chart';
 
 const el = (id: string) => document.getElementById(id)!;
 
@@ -1368,6 +1376,22 @@ const priced = new EquityCurveChart(el('structure'), {
   bands: [{ from: 38_900, to: 44_100, label: 'Premium', color: 'rgba(232, 80, 91, 0.10)' }],
 });
 priced.setOptions({ levels: [{ value: 42_000, label: 'CHoCH' }] });
+
+// A portfolio's drawdowns, clicked: marks are lines up the plot at moments, spans tint stretches of time, onPointClick gives
+// the point the readout gives, findDrawdowns lists the falls ({ from, peak, lowTime, low, to: null while not made good, depthPct }).
+declare const account: EquityPoint[];
+declare const rebalances: number[];
+const falls = findDrawdowns(account, { minDepthPct: 5 });
+const portfolio = new EquityCurveChart(el('portfolio'), {
+  data: account,
+  drawdown: true,
+  marks: rebalances.map((time) => ({ time, label: 'Rebalance' })),
+  onPointClick: ({ time }) => {
+    const fall = falls.find((f) => time >= f.from && time <= (f.to ?? Infinity));
+    portfolio.setOptions({ spans: fall ? [{ from: fall.from, to: fall.to, label: `${fall.depthPct.toFixed(1)}%` }] : [] });
+    // What each position lost in it is your own data: show it in a WaterfallChart.
+  },
+});
 
 // Steps to a total. A bar with no `type` is a step up or down; `total` and `subtotal` start from zero.
 new WaterfallChart(el('pnl'), {
@@ -2542,7 +2566,7 @@ arrangement and the sync, and saves the whole grid as a named layout.
 
 Both grids take the same layouts. Plain ones are rows × columns: `'1x1'`,
 `'1x2'` (one row of two), `'2x1'`, `'1x3'`, `'3x1'`, `'2x2'`, `'1x4'`, `'4x1'`,
-`'2x3'`, `'3x2'`, `'2x4'`, `'3x3'`. The others have one large chart: `'1+2'`
+`'2x3'`, `'3x2'`, `'2x4'`, `'3x3'`, `'2x5'`, `'2x6'`, `'3x4'`, `'4x4'`. The others have one large chart: `'1+2'`
 and `'1+3'` (large on the left), `'2+1'` (large on the right), `'1/2'` and
 `'1/3'` (large on top), `'2/1'` (wide at the bottom). The large chart is the
 first, except in `'2+1'` and `'2/1'`, where it is the last. `GRID_SHAPES`
@@ -3266,7 +3290,7 @@ Coming from TradingView's charting library or Lightweight Charts? Keep your data
 | **Order flow** | Footprint bars of buy and sell volume, a tape of trades, volume delta and volume profile. |
 | **Live data** | Binance, Bybit, Coinbase, Kraken and Upbit built in, or your own feed in about twenty lines. |
 | **Scripts** | [`@tradecanvas/script`](https://github.com/bonguynvan/tradecanvas/blob/main/packages/script/README.md): indicators written bar by bar, with plots, fills and gradients, candles, marks, alerts and logs, run on the page or in a worker. |
-| **Workspace** | Grids of up to six linked charts, watchlists, compared symbols, saved layouts, bar replay and backtests. |
+| **Workspace** | Grids of up to sixteen linked charts, watchlists, compared symbols, saved layouts, bar replay and backtests. |
 | **Beyond the price chart** | Twenty-two more charts for the pages around it: depth, equity curve, waterfall, heatmap and sector map, donut, calendar, correlation matrix, gauge, options payoff, volatility smile, a 3D surface you turn by dragging, a backtest dashboard and more. |
 | **Anywhere** | Any chart as a sharp picture or a PDF. The price chart drawn in Node or a worker, with no page. Fingers on phones, and inside a WebView, React Native, Capacitor or Tauri. |
 | **Your look** | Seven looks, light or dark, 128 style keys and 141 feature switches. Plugins. 30 languages. |
@@ -3285,7 +3309,7 @@ Coming from TradingView's charting library or Lightweight Charts? Keep your data
   <tr>
     <td width="50%" valign="top">
       <img src="https://raw.githubusercontent.com/bonguynvan/tradecanvas/main/.github/assets/clips/grid.webp" alt="Four charts in a two-by-two grid on different intervals, the crosshair following across all of them">
-      <br><b>Grids</b>: up to six charts, linked by symbol, interval, crosshair or time.
+      <br><b>Grids</b>: up to sixteen charts, linked by symbol, interval, crosshair or time.
     </td>
     <td width="50%" valign="top">
       <img src="https://raw.githubusercontent.com/bonguynvan/tradecanvas/main/.github/assets/clips/looks.webp" alt="One chart switching between the Graphite, Terminal, Capsule and Studio looks, dark and light">
@@ -3403,6 +3427,14 @@ The docs are written in English; most pages are also in Tiếng Việt, 简体�
 The versions differ by package. `chart`, `core`, `commons`, `analytics` and `mcp` are released together on one version line (3.x). `script` has a line of its own (0.x), and each of its releases depends on the `core` and `commons` of the same release. `react`, `vue` and `svelte` are on 2.0.x, and each of their releases depends on the `chart` of the same release. These dependencies are exact versions, so install the latest of each.
 
 Every pull request and commit on `main` is on [pkg.pr.new](https://pkg.pr.new/~/bonguynvan/tradecanvas), installable before a release. Browsers: Chrome 80+, Edge 80+, Firefox 80+, Safari 14+.
+
+## Contributors
+
+TradeCanvas is maintained by [Bo Nguyen](https://github.com/bonguynvan), with code, tests and docs from:
+
+[@akawahuynh](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3Aakawahuynh), [@Lereste](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3ALereste), [@pranaykhodade1922-dot](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3Apranaykhodade1922-dot), [@blazze-dev](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3Ablazze-dev), [@555241213](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3A555241213), [@sapeya-dev](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3Asapeya-dev), [@Buzzed-Monkey](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3ABuzzed-Monkey), [@shreyanshverma7](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3Ashreyanshverma7), [@MikeFTV](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3AMikeFTV), [@davidcelekli](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3Adavidcelekli), [@0Oqg](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3A0Oqg) and [@Luoqiu1](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3ALuoqiu1).
+
+Want to join them? Start with a [good first issue](https://github.com/bonguynvan/tradecanvas/labels/good%20first%20issue).
 
 ## Community
 

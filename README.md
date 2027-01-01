@@ -79,7 +79,7 @@ Coming from TradingView's charting library or Lightweight Charts? Keep your data
 | **Order flow** | Footprint bars of buy and sell volume, a tape of trades, volume delta and volume profile. |
 | **Live data** | Binance, Bybit, Coinbase, Kraken and Upbit built in, or your own feed in about twenty lines. |
 | **Scripts** | [`@tradecanvas/script`](packages/script/README.md): indicators written bar by bar, with plots, fills and gradients, candles, marks, alerts and logs, run on the page or in a worker. |
-| **Workspace** | Grids of up to six linked charts, watchlists, compared symbols, saved layouts, bar replay and backtests. |
+| **Workspace** | Grids of up to sixteen linked charts, watchlists, compared symbols, saved layouts, bar replay and backtests. |
 | **Beyond the price chart** | Twenty-two more charts for the pages around it: depth, equity curve, waterfall, heatmap and sector map, donut, calendar, correlation matrix, gauge, options payoff, volatility smile, a 3D surface you turn by dragging, a backtest dashboard and more. |
 | **Anywhere** | Any chart as a sharp picture or a PDF. The price chart drawn in Node or a worker, with no page. Fingers on phones, and inside a WebView, React Native, Capacitor or Tauri. |
 | **Your look** | Seven looks, light or dark, 128 style keys and 141 feature switches. Plugins. 30 languages. |
@@ -98,7 +98,7 @@ Coming from TradingView's charting library or Lightweight Charts? Keep your data
   <tr>
     <td width="50%" valign="top">
       <img src=".github/assets/clips/grid.webp" alt="Four charts in a two-by-two grid on different intervals, the crosshair following across all of them">
-      <br><b>Grids</b>: up to six charts, linked by symbol, interval, crosshair or time.
+      <br><b>Grids</b>: up to sixteen charts, linked by symbol, interval, crosshair or time.
     </td>
     <td width="50%" valign="top">
       <img src=".github/assets/clips/looks.webp" alt="One chart switching between the Graphite, Terminal, Capsule and Studio looks, dark and light">
@@ -216,6 +216,14 @@ The docs are written in English; most pages are also in Tiếng Việt, 简体�
 The versions differ by package. `chart`, `core`, `commons`, `analytics` and `mcp` are released together on one version line (3.x). `script` has a line of its own (0.x), and each of its releases depends on the `core` and `commons` of the same release. `react`, `vue` and `svelte` are on 2.0.x, and each of their releases depends on the `chart` of the same release. These dependencies are exact versions, so install the latest of each.
 
 Every pull request and commit on `main` is on [pkg.pr.new](https://pkg.pr.new/~/bonguynvan/tradecanvas), installable before a release. Browsers: Chrome 80+, Edge 80+, Firefox 80+, Safari 14+.
+
+## Contributors
+
+TradeCanvas is maintained by [Bo Nguyen](https://github.com/bonguynvan), with code, tests and docs from:
+
+[@akawahuynh](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3Aakawahuynh), [@Lereste](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3ALereste), [@pranaykhodade1922-dot](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3Apranaykhodade1922-dot), [@blazze-dev](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3Ablazze-dev), [@555241213](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3A555241213), [@sapeya-dev](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3Asapeya-dev), [@Buzzed-Monkey](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3ABuzzed-Monkey), [@shreyanshverma7](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3Ashreyanshverma7), [@MikeFTV](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3AMikeFTV), [@davidcelekli](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3Adavidcelekli), [@0Oqg](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3A0Oqg) and [@Luoqiu1](https://github.com/bonguynvan/tradecanvas/pulls?q=author%3ALuoqiu1).
+
+Want to join them? Start with a [good first issue](https://github.com/bonguynvan/tradecanvas/labels/good%20first%20issue).
 
 ## Community
 

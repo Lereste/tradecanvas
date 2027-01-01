@@ -420,7 +420,7 @@
 
 .tcw-calendar {
   z-index: 120;
-  width: 268px;
+  width: calc(268px * var(--tcw-scale));
   padding: 10px;
   background: var(--tcw-bg-elevated);
   border: var(--tcw-border-w) solid var(--tcw-border);
@@ -699,6 +699,8 @@
 }
 .tcw-stepper:focus-within { box-shadow: var(--tcw-ring); }
 .tcw-stepper .tcw-indi-input {
+  /* Its width is the figure's: the stepper has the border and the height. */
+  box-sizing: content-box;
   width: 110px;
   height: auto;
   padding-inline: var(--tcw-space-3);
@@ -827,6 +829,8 @@
  * the pointer to tell the two apart. Today is told by its line and its weight, not by the accent.
  */
 .tcw-root[data-tcw-ui='graphite'] .tcw-calendar-day.tcw-today { color: var(--tcw-text); }
+.tcw-root[data-tcw-ui='graphite'] .tcw-calendar-today { color: var(--tcw-text); }
+.tcw-root[data-tcw-ui='graphite'] .tcw-calendar-today:hover { background: var(--tcw-hover-bg); }
 .tcw-root[data-tcw-ui='graphite'] .tcw-calendar-day[aria-selected='true'] {
   background: var(--tcw-text);
   color: var(--tcw-bg-elevated);

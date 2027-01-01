@@ -90,6 +90,7 @@ export type {
   DrawingState,
   DrawingStyle,
   DrawingPlugin,
+  ScreenArea,
   DrawingDescriptor,
   FeaturesConfig,
   SessionBreakOptions,
@@ -202,7 +203,7 @@ export {
 } from '@tradecanvas/commons';
 
 // Re-export data utilities
-export { normalizeBarTime, normalizeBar, barsAreDaily, barTimeUnit, MS_TIME_THRESHOLD, barDelta, buyVolumeOf } from '@tradecanvas/commons';
+export { normalizeBarTime, normalizeBar, barsAreDaily, barTimeUnit, timeInSeriesUnit, MS_TIME_THRESHOLD, barDelta, buyVolumeOf } from '@tradecanvas/commons';
 export { tradingDayStart } from '@tradecanvas/commons';
 export type { BarTimeUnit } from '@tradecanvas/commons';
 
@@ -353,6 +354,7 @@ export type { PayoffStats, OptionTerms } from '@tradecanvas/core';
 export {
   toEquityPoints,
   computeDrawdownCurve,
+  findDrawdowns,
   computeMonthlyReturns,
   selectKeyStats,
   DEFAULT_DASHBOARD_LABELS,
@@ -364,6 +366,8 @@ export type {
   RiskMetricsLike,
   DashboardStat,
   DashboardLabels,
+  Drawdown,
+  FindDrawdownsOptions,
 } from './finance/index.js';
 export type {
   BaseFinanceChartOptions,
@@ -407,6 +411,8 @@ export type {
   EquityCurveOptions,
   EquityLevel,
   EquityBand,
+  EquityMark,
+  EquitySpan,
   HeatmapCell,
   HeatmapOptions,
   WaterfallBar,

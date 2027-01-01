@@ -88,7 +88,7 @@ chart.addDrawing({
 chart.addDrawing({ type: 'verticalLine', anchors: [{ time: t3, price: 0 }], options: { showTime: true } })
 chart.addDrawing({ type: 'fibRetracement', anchors: [a, b], options: { trendLine: false, oneColor: true } })`}</code></pre>
 <p>
-  A horizontal line and a horizontal ray hide their price with <code>showPrice: false</code>. A vertical line shows its bar's time with <code>showTime: true</code>, written as the crosshair writes it. A rectangle has eight handles: one at each corner and one in the middle of each side, which moves that side alone. A Fibonacci retracement and extension draw a dashed line through their points (<code>trendLine</code>, on by default) and draw all their levels in the drawing's colour with <code>oneColor</code>. A click on the words picks the line or the box too. A retracement puts 0 where the move ends, at its second point, so 38.2% is the price that gives back 38.2% of it; <code>reversed: true</code> measures from the first point. Its levels and an extension's stay between their points unless <code>extendLeft</code> or <code>extendRight</code> is set, each label beside its line's end. A parallel channel has its middle line unless <code>middleLine: false</code>. A horizontal line's price and a vertical line's time are tagged on the axes, selected or not. A drawing saved before these were the defaults is loaded as it was drawn.
+  A horizontal line's and a horizontal ray's price is tagged on the price axis, and beside the line only where the axis has no tags (<code>features.drawingAxisSpans: false</code>, or no price axis); <code>showPrice: false</code> hides it in both. A vertical line shows its bar's time with <code>showTime: true</code>, written as the crosshair writes it. A rectangle has eight handles: one at each corner and one in the middle of each side, which moves that side alone. A Fibonacci retracement and extension draw a dashed line through their points (<code>trendLine</code>, on by default) and draw all their levels in the drawing's colour with <code>oneColor</code>. A click on the words picks the line or the box too. A retracement puts 0 where the move ends, at its second point, so 38.2% is the price that gives back 38.2% of it; <code>reversed: true</code> measures from the first point. Its levels and an extension's stay between their points unless <code>extendLeft</code> or <code>extendRight</code> is set, each label beside its line's end. A parallel channel has its middle line unless <code>middleLine: false</code>. A horizontal line's price and a vertical line's time are tagged on the axes, selected or not. A drawing saved before these were the defaults is loaded as it was drawn.
 </p>
 
 <h2 id="look">How drawings look</h2>
@@ -97,7 +97,7 @@ chart.addDrawing({ type: 'fibRetracement', anchors: [a, b], options: { trendLine
 </p>
 <ul>
   <li>A selected drawing's handles are rings in its colour, filled with the chart's background (the <code>drawings.handleColor</code> style key fills them with a colour of yours), a size over its line: 9 px across on a 1 px line, more on a thicker one. The handle under the pointer grows, and the one in hand fills with the colour. Only the drawing a drag would reshape shows rings; the others of a selection, and a locked drawing, show small dots.</li>
-  <li>A drawing under the pointer glows a little, so it is plain which one a click takes.</li>
+  <li>A drawing under the pointer glows a little and shows its handles, so it is plain which one a click takes and where it can be reshaped.</li>
   <li>While a drawing is made, the points placed show as handles.</li>
   <li>Dashes and dots grow with the line, dots are round, and a solid line's ends are round. Arrowheads grow with the line too.</li>
   <li>A fill is the line's colour, tinted, unless it was set on its own: a drawing turned red fills red. A label on a coloured tag is written in black or white, whichever reads; a stats box is the chart's own surface and text colour, in both themes; words in a drawing's colour are deepened where they would not read on a light background.</li>
@@ -172,7 +172,7 @@ chart.addDrawing({ type: 'horizontalLine', anchors: [{ time: t, price: 100 }], i
 
 <h2 id="selection-toolbar">The toolbar over a selection</h2>
 <p>
-  In the widget, clicking a drawing shows a small toolbar right over it: colour, line width and line style, then settings, an alert on its line, lock, the full drawing menu (the same as a right-click) and delete. With several drawings selected it sits over all of them, and its changes go to each. It follows the drawing while it is moved, panned or zoomed, steps aside while a drawing tool, the eraser or the zoom area is on, and is one tab stop that the arrow keys move along.
+  In the widget, clicking a drawing shows a small toolbar right over it: colour, line width and line style, then settings, an alert on its line, lock, the full drawing menu (the same as a right-click) and delete. With several drawings selected it sits over all of them, and its changes go to each. It follows the drawing through zooms, undo and new bars, goes while a press on the chart is dragged (a drawing moved or reshaped, the chart panned) so it is never over what is dragged, and comes back when the press ends. It steps aside while a drawing tool, the eraser or the zoom area is on, and is one tab stop that the arrow keys move along.
 </p>
 <p>
   On a chart too narrow for all of its buttons (a phone) it stays on one line and gives up buttons instead: first those the drawing's menu holds too (the alert, the lock, the words, the settings, each only while the menu has its entry), then the figure beside the line width, then the colours the settings hold. The line's colour, width and style, the menu and delete stay. On a phone it waits at the foot of the plot, beside the drawing tools' button. Menus and panels open over it.
@@ -200,6 +200,11 @@ chart.on('drawingSelect', ({ payload }) => {
   the other edge how long the trade runs.
 </p>
 <p>
+  At rest its tag says the side and the R:R. The quantity, the target, the stop and how the trade
+  closed show while it is selected or under the pointer; <code>alwaysShowStats: true</code> keeps
+  them on the chart, and <code>showLabels: false</code> leaves every tag out.
+</p>
+<p>
   Over the bars in that span it plays the trade out. The trade is entered on the
   first bar at or after the entry. Each bar after it is checked for the stop and
   the target; one that reaches both is taken as the stop, since which came first
@@ -214,7 +219,8 @@ chart.on('drawingSelect', ({ payload }) => {
   turns it off.
 </p>
 <pre><code>{`chart.setDrawingOptions(id, { accountSize: 25_000, riskMode: 'percent', risk: 1, rewardRatio: 3 })
-chart.setDrawingOptions(id, { showOutcome: false })   // the zones and their tags only`}</code></pre>
+chart.setDrawingOptions(id, { showOutcome: false })   // the zones and their tags only
+chart.setDrawingOptions(id, { alwaysShowStats: true }) // every tag at rest too`}</code></pre>
 <p>
   <code>positionLevels(drawing)</code> reads one as a trade, for an app that
   places an order from it: its side (<code>'buy'</code> for a long), entry,
@@ -301,10 +307,16 @@ chart.setDrawingAxisSpansVisible(false)  // or features: { drawingAxisSpans: fal
 
 <h2 id="editing">Editing with the pointer and the keys</h2>
 <ul>
+  <li>A drawing need not be selected first: press one of the handles it shows under the pointer and drag, and it is selected and reshaped in one go. A finger, which has no pointer to rest on it, selects a drawing before it takes a handle.</li>
+  <li>A mouse takes a filled shape (a rectangle, a circle, an ellipse, a polyline, a price or date range) by its border, its lines, its handles or a text written in it. A press inside its fill goes on to the chart, so a large box never stops you dragging the chart under it; a click there lets go of the selection, and a right-click opens the chart's menu. A finger takes the shape by its inside too, and so does the eraser. A Long/Short position and a range's volume profile are taken anywhere in them.</li>
+  <li>Over a handle the cursor says which way it goes: up and down or across for one that goes one way (the middle of a rectangle's side, a horizontal or a vertical line, a tool that only sets times such as a date range), the move cursor for one that goes anywhere. A tool of your own is read the same way, from its <code>moveHandle</code>.</li>
   <li>The magnet works on a dragged handle and on a moved drawing too: the point nearest where it was grabbed lands on a price, and the rest keep their place to it. The weak magnet reaches 50 px.</li>
   <li>Hold <kbd>Ctrl</kbd>/<kbd>⌘</kbd> while drawing or dragging to turn the magnet over for that moment: on when it is off, off when it is on.</li>
-  <li>Hold <kbd>Shift</kbd> while drawing or dragging a handle to keep the line flat, upright or at 45° on screen. On empty chart, <kbd>Shift</kbd> + drag still measures. It holds for lines and paths; a box, a channel's width or a pitchfork's point stays free.</li>
-  <li><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> move the selected drawings a bar across or a pixel up or down; with <kbd>Shift</kbd>, ten. A run of presses is one undo step, and locked drawings stay.</li>
+  <li>Hold <kbd>Shift</kbd> while drawing or dragging a handle to keep the line flat, upright or at 45° on screen. On empty chart, <kbd>Shift</kbd> + drag still measures. It holds for lines and paths; a channel's width or a pitchfork's point stays free.</li>
+  <li>Hold <kbd>Shift</kbd> while drawing a rectangle, or dragging one of its corners, to keep it square on screen, as wide as the pointer went the further way. A side's handle moves that side alone.</li>
+  <li>Hold <kbd>Shift</kbd> while moving a drawing to keep it level or on its bars: once the pointer is 10 px away, it goes only the way the pointer went further, across or up and down, and the magnet leaves it alone.</li>
+  <li><kbd>←</kbd> <kbd>→</kbd> move the selected drawings a bar across, <kbd>↑</kbd> <kbd>↓</kbd> up or down by the price step (<code>getPriceStep</code>), so a price on the market's grid stays on it: as many whole steps as come nearest a pixel, and one at least. On a pane of indicators, and for a drawing kept to the screen, it is a pixel. With <kbd>Shift</kbd>, ten. A run of presses is one undo step, and locked drawings stay.</li>
+  <li>A right-click with a drawing tool or the eraser in hand puts it away, as <kbd>Escape</kbd> does, and a line half drawn goes with it; no menu opens for that click.</li>
   <li><kbd>Ctrl</kbd>/<kbd>⌘</kbd> + drag on a drawing drags out a copy (of the whole selection when the drawing is in it), one undo step. A <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + click still adds it to the selection or takes it out, and <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + drag on empty chart draws a selection box. On a handle of the selected drawing, <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + drag reshapes it with the magnet turned over instead.</li>
   <li><kbd>Escape</kbd> while a drawing is dragged calls the drag off: a moved or reshaped drawing goes back where it was, and a copy being dragged out goes, with nothing left to undo.</li>
 </ul>

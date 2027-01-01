@@ -4,6 +4,7 @@ import { DARK_THEME, resolveChartTheme } from '@tradecanvas/commons';
 import { CurrentPriceLine } from '../../realtime/CurrentPriceLine.js';
 import { TimeAxis } from '../../axis/TimeAxis.js';
 import { BarCountdown } from '../BarCountdown.js';
+import { tagColors } from '../tagColors.js';
 import { drawAxisValueLabels, labelTextColor } from '../axisValueLabels.js';
 import { contrastRatio } from '@tradecanvas/commons';
 
@@ -45,15 +46,17 @@ function recorder(pixelRatio = 1) {
 describe('the last price’s tag in colours of its own', () => {
   const up = (theme: Theme) => theme.style!.lastPrice.up;
 
-  it('is the day’s colour with the text that reads on it, when none is set', () => {
+  it('is the day’s colour, deep enough for its white text, when none is set', () => {
     const theme = themed();
     const line = new CurrentPriceLine();
     line.setPrice(105, 100);
     const { ctx, fills, texts } = recorder();
     line.renderTag(ctx, viewport, theme);
-    expect(fills[0].color).toBe(up(theme));
-    expect(texts[0]).toEqual({ color: labelTextColor(up(theme)), text: '105.00' });
-    expect(line.getTag()).toMatchObject({ color: up(theme), textColor: labelTextColor(up(theme)) });
+    const { fill, ink } = tagColors(up(theme));
+    expect(ink).toBe('#ffffff');
+    expect(fills[0].color).toBe(fill);
+    expect(texts[0]).toEqual({ color: ink, text: '105.00' });
+    expect(line.getTag()).toMatchObject({ color: fill, textColor: ink });
   });
 
   it('is one colour whatever the day’s direction with `lastPrice.labelBackground`, its text `lastPrice.labelTextColor`', () => {
@@ -103,13 +106,16 @@ describe('the last price’s tag in colours of its own', () => {
 describe('an indicator’s value tag on the price axis', () => {
   const labels = [{ y: 40, text: '101.25', color: '#4c8dff' }, { y: 70, text: '98.10', color: '#e0a030' }];
 
-  it('is filled with the line’s colour, as it was, when nothing says otherwise', () => {
+  it('is filled with the line’s colour when nothing says otherwise, deep enough for white where it takes it', () => {
     const theme = themed();
     const { ctx, fills, edges, texts } = recorder();
     drawAxisValueLabels(ctx, labels, 200, 70, theme);
-    expect(fills.map((f) => f.color)).toEqual(['#4c8dff', '#e0a030']);
+    const drawn = ['#4c8dff', '#e0a030'].map((color) => tagColors(color));
+    expect(fills.map((f) => f.color)).toEqual(drawn.map((d) => d.fill));
+    // An amber is a light colour: it stays, under dark ink.
+    expect(drawn[1].fill).toBe('#e0a030');
     expect(edges).toEqual([]);
-    expect(texts.map((t) => t.color)).toEqual([labelTextColor('#4c8dff'), labelTextColor('#e0a030')]);
+    expect(texts.map((t) => t.color)).toEqual(drawn.map((d) => d.ink));
   });
 
   it('is outlined with `axis.price.valueTagsOutlined`: the chart’s ground inside an edge of the line’s colour, its text in that colour', () => {

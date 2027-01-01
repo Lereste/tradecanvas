@@ -40,6 +40,17 @@ function recorder() {
 afterEach(() => vi.useRealTimers());
 
 describe('the bar countdown', () => {
+  it('says how wide it gets: a whole bar left, in zeros', () => {
+    const countdown = new BarCountdown();
+    expect(countdown.widestText()).toBeNull(); // no timeframe: nothing is counted
+    countdown.setTimeframeMs(60_000);
+    expect(countdown.widestText()).toBe('00:00');
+    countdown.setTimeframeMs(7 * 24 * 3_600_000);
+    expect(countdown.widestText()).toBe('000:00:00');
+    countdown.setVisible(false);
+    expect(countdown.widestText()).toBeNull();
+  });
+
   it('hangs under the last-price tag, in its colour, at its left edge', () => {
     vi.useFakeTimers();
     vi.setSystemTime(Date.UTC(2026, 0, 1, 0, 0, 10));
@@ -55,7 +66,7 @@ describe('the bar countdown', () => {
     expect(countdown.isShown(data)).toBe(true);
     const { ctx, texts, fills } = recorder();
     countdown.render(ctx, viewport, LIGHT_THEME, data, tag);
-    expect(texts).toEqual([{ text: '0:50', x: tag.x + AXIS_TAG_TEXT_INSET, y: tag.y + tag.height + COUNTDOWN_HEIGHT / 2 }]);
+    expect(texts).toEqual([{ text: '00:50', x: tag.x + AXIS_TAG_TEXT_INSET, y: tag.y + tag.height + COUNTDOWN_HEIGHT / 2 }]);
     expect(fills).toContain(tag.color);
   });
 

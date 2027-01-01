@@ -1,5 +1,5 @@
 import type { CalendarChartOptions, CalendarDay, Theme } from '@tradecanvas/commons';
-import { computeCalendarLayout, hitDay, renderCalendar, type CalendarLayout, type Measure } from '@tradecanvas/core';
+import { computeCalendarLayout, hitDay, renderCalendar, type CalendarLayout, type Measure, type ChartOpening } from '@tradecanvas/core';
 import { InteractiveChart } from './InteractiveChart.js';
 
 /** A value a day on a calendar: daily returns, P&L, volume, a trading journal. */
@@ -10,6 +10,15 @@ export class CalendarChart extends InteractiveChart<CalendarChartOptions, Calend
 
   protected draw(ctx: CanvasRenderingContext2D, width: number, height: number, theme: Theme, pointer: { x: number; y: number } | null, layout: CalendarLayout): void {
     renderCalendar(ctx, width, height, this.options, theme, pointer, layout);
+  }
+
+  /** The days, from the first week on: the weekdays' names beside them are there from the start. */
+  protected opening(): ChartOpening | null {
+    const cells = this.layout?.cells;
+    // Days with no value yet are nothing to show, as the renderer has it.
+    if (!cells?.some((cell) => cell.color !== null)) return null;
+    const left = cells.reduce((least, cell) => Math.min(least, cell.x), Infinity);
+    return { kind: 'wipe', area: { x: left, y: 0, width: this.width - left, height: this.height } };
   }
 
   protected describe(): string {

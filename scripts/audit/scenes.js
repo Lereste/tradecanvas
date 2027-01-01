@@ -126,20 +126,67 @@ function pixelsApart(a, b) {
   return apart;
 }
 
+/** A grid of `count` charts in `layout`: four markets over four intervals, each with its logo. */
+async function manyCharts(layout, count) {
+  const names = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT'];
+  const colours = ['#f59e0b', '#6366f1', '#10b981', '#eab308'];
+  const disc = (colour) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><circle cx="10" cy="10" r="10" fill="${colour}"/></svg>`)}`;
+  const symbols = names.map((symbol, i) => ({ symbol, logo: disc(colours[i]) }));
+  const intervals = ['1m', '5m', '15m', '1h'];
+  const grid = new ChartWidgetGrid(host, {
+    layout,
+    adapter: (cell) => market(names[cell % names.length]),
+    widget: { theme, ui, locale, historyLimit: HISTORY, symbols },
+    cells: Array.from({ length: count }, (_, i) => ({ symbol: names[i % names.length], timeframe: intervals[Math.floor(i / names.length) % intervals.length] })),
+  });
+  await new Promise((r) => setTimeout(r, 400));
+  const charts = grid.getWidgets().map((w) => w.getChart());
+  await Promise.all(charts.map(loaded));
+  for (const c of charts) c.disconnectStream();
+  await new Promise((r) => setTimeout(r, 200));
+  const checks = () => (charts.length === count ? [] : [`the grid has ${charts.length} charts, not ${count}`]);
+  return { grid, chart: charts[0], charts, checks };
+}
+
+/** A long with its stop and target, a sell limit and the quote by the last price. */
+async function ordersByPrice() {
+  const s = await widget({ trading: true });
+  const last = lastClose(s.chart);
+  const broker = new PaperExecutionAdapter({ markPrice: last });
+  s.chart.connectExecution(broker);
+  await broker.placeOrder({ side: 'buy', type: 'market', price: last, quantity: 2 });
+  const pos = broker.getPositions()[0];
+  await broker.modifyPosition({ positionId: pos.id, stopLoss: last * 0.994, takeProfit: last * 1.006 });
+  await broker.placeOrder({ side: 'sell', type: 'limit', price: last * 1.0006, quantity: 1 });
+  s.chart.setBidAsk({ bid: last * 0.9998, ask: last * 1.0003 });
+  s.chart.setHighLowLines(true);
+  return s;
+}
+
 const SCENES = {
-  /** A position and orders around the last price, with the bid and ask on: lines and tags meet there. */
+  /** A position and orders around the last price, with the bid and ask on, every price on the axis: lines and tags meet there. */
   async orderAtPrice() {
-    const s = await widget({ trading: true });
-    const last = lastClose(s.chart);
-    const broker = new PaperExecutionAdapter({ markPrice: last });
-    s.chart.connectExecution(broker);
-    await broker.placeOrder({ side: 'buy', type: 'market', price: last, quantity: 2 });
-    const pos = broker.getPositions()[0];
-    await broker.modifyPosition({ positionId: pos.id, stopLoss: last * 0.994, takeProfit: last * 1.006 });
-    await broker.placeOrder({ side: 'sell', type: 'limit', price: last * 1.0006, quantity: 1 });
-    s.chart.setBidAsk({ bid: last * 0.9998, ask: last * 1.0003 });
-    s.chart.setHighLowLines(true);
+    const s = await ordersByPrice();
+    s.chart.setTradingConfig({ axisPrices: 'always' });
     return s;
+  },
+
+  /** The same as it comes: no order's price on the axis, and the position's own on its tag, under the pointer, with no crosshair line through it. */
+  async orderPointed() {
+    const s = await ordersByPrice();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const manager = s.chart.tradingManager;
+    const tag = () => manager.tagRects().find((rect) => rect.key?.startsWith('position:'));
+    const rest = tag().width;
+    const box = host.querySelector('canvas').parentElement.getBoundingClientRect();
+    const checks = () => {
+      const problems = [];
+      if (!manager.pointed?.startsWith('position:')) problems.push('the position’s tag under the pointer is not the pointed one');
+      if (tag().width === rest) problems.push('the position’s tag does not say its price under the pointer');
+      if (manager.axisBadgeLines(s.chart.viewport.getState()).length > 0) problems.push('an order’s price is on the axis at rest');
+      return problems;
+    };
+    return { ...s, checks, pointer: () => ({ x: box.left + tag().x + tag().width - 45, y: box.top + tag().y + tag().height / 2 }) };
   },
 
   /**
@@ -270,6 +317,88 @@ const SCENES = {
     await Promise.all(charts.map(loaded));
     for (const c of charts) c.disconnectStream();
     return { grid, chart: charts[0], charts };
+  },
+
+  /**
+   * The symbols' logos in the legends of a grid: a coloured one, one drawn dark
+   * on nothing, one from an address no picture may have, and none.
+   */
+  async legendLogo() {
+    const disc = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><circle cx="10" cy="10" r="10" fill="#2563eb"/></svg>')}`;
+    const symbols = [
+      { symbol: 'BTCUSDT', logo: disc },
+      { symbol: 'ETHUSDT', logo: DARK_GLYPH_LOGO },
+      { symbol: 'SOLUSDT', logo: 'javascript:void(0)' },
+      { symbol: 'BNBUSDT' },
+    ];
+    const grid = new ChartWidgetGrid(host, {
+      layout: '2x2',
+      adapter: (cell) => market(symbols[cell].symbol),
+      widget: { theme, ui, locale, historyLimit: HISTORY, symbols },
+      cells: symbols.map(({ symbol }) => ({ symbol, timeframe: '5m' })),
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    const charts = grid.getWidgets().map((w) => w.getChart());
+    await Promise.all(charts.map(loaded));
+    for (const c of charts) c.disconnectStream();
+    await new Promise((r) => setTimeout(r, 100));
+    const checks = () => {
+      const problems = [];
+      const picture = grid.toCanvas({ pixelRatio: 1 });
+      if (!picture) return ['the grid gave no picture'];
+      try {
+        picture.toDataURL();
+      } catch {
+        problems.push('a logo in a legend left the charts unreadable: they could not be saved as a picture');
+      }
+      // The coloured disc is on the first chart, in its legend: the picture starts at that chart's plot, with no toolbar over it.
+      const corner = picture.getContext('2d').getImageData(0, 0, 48, 40).data;
+      let blue = 0;
+      for (let i = 0; i < corner.length; i += 4) if (corner[i] < 80 && corner[i + 1] > 70 && corner[i + 1] < 130 && corner[i + 2] > 200) blue++;
+      if (blue < 60) problems.push(`the first symbol's logo is not in its legend (${blue} px of it)`);
+      return problems;
+    };
+    return { grid, chart: charts[0], charts, checks };
+  },
+
+  /** A grid with the picker open on every arrangement: up to sixteen charts, the last one in reach. */
+  async gridPicker() {
+    const symbols = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT'];
+    const grid = new ChartWidgetGrid(host, {
+      layout: '2x2',
+      adapter: (cell) => market(symbols[cell] ?? 'BTCUSDT'),
+      widget: { theme, ui, locale, historyLimit: HISTORY },
+      cells: symbols.map((symbol) => ({ symbol, timeframe: '5m' })),
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    const charts = grid.getWidgets().map((w) => w.getChart());
+    await Promise.all(charts.map(loaded));
+    for (const c of charts) c.disconnectStream();
+    host.querySelector('.tcw-grid-layout-btn').click();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const checks = () => {
+      const picker = host.querySelector('.tcw-grid-picker:not([hidden])');
+      if (!picker) return ['the picker did not open'];
+      const problems = [];
+      const box = picker.getBoundingClientRect();
+      if (box.left < 0 || box.top < 0 || box.right > window.innerWidth + 1 || box.bottom > window.innerHeight + 1) problems.push('the picker runs off the screen');
+      const last = [...picker.querySelectorAll('[data-layout]')].at(-1);
+      last.scrollIntoView({ block: 'nearest' });
+      const item = last.getBoundingClientRect();
+      if (item.top < box.top - 1 || item.bottom > box.bottom + 1) problems.push(`the last arrangement (${last.dataset.layout}) cannot be scrolled to`);
+      return problems;
+    };
+    return { grid, chart: charts[0], charts, checks };
+  },
+
+  /** Twelve charts six across: each one's toolbar in a column a sixth of the screen wide. */
+  async gridSixAcross() {
+    return manyCharts('2x6', 12);
+  },
+
+  /** Sixteen charts, four across and four down: the most a grid holds. */
+  async gridSixteen() {
+    return manyCharts('4x4', 16);
   },
 
   /** A grid with its picture menu open: the charts together as an image, a copy, a print or a PDF. */
@@ -759,6 +888,56 @@ const SCENES = {
     ]);
     s.chart.addIndicator('rsi');
     return s;
+  },
+
+  /** Tags, bubbles and marks: a Long/Short at rest and one selected, a note, a callout, a level under a scale figure, a mark under the pointer. */
+  async drawingTags() {
+    const s = await widget();
+    const data = s.chart.getData();
+    const { from } = s.chart.getVisibleTimeRange();
+    const first = data.findIndex((bar) => bar.time >= from);
+    const step = Math.max(2, Math.floor((data.length - first) / 12));
+    const at = (k, off = 0) => ({ time: data[Math.min(data.length - 1, first + k * step)].time, price: data[Math.min(data.length - 1, first + k * step)].close * (1 + off) });
+    s.chart.addDrawing({ type: 'riskReward', anchors: [at(1), { ...at(3), price: at(1).price * 0.995 }] });
+    const picked = s.chart.addDrawing({ type: 'riskReward', anchors: [at(5), { ...at(7), price: at(5).price * 1.005 }] });
+    s.chart.addDrawing({ type: 'callout', anchors: [at(8), at(8, 0.012)], style: { text: 'Breakout' } });
+    s.chart.addDrawing({ type: 'note', anchors: [at(9, -0.012)], style: { text: 'Note', color: '#f2a93b' } });
+    s.chart.addDrawing({ type: 'horizontalLine', anchors: [at(10, -0.006)] });
+    s.chart.setMarks([
+      { id: 'e', time: at(2).time, kind: 'earnings', title: 'Q3 earnings', text: 'EPS 1.42 vs 1.31 expected' },
+      { id: 'n', time: at(6).time, kind: 'news', title: 'A headline about this market' },
+      { id: 'd', time: at(9).time, kind: 'dividend', title: 'Dividend 0.24 a share' },
+    ]);
+    s.chart.selectDrawing(picked);
+    return s;
+  },
+
+  /** Ranges and measures scrolled off the plot, their labels gone with them; a line still on it. */
+  async drawingsLeftBehind() {
+    const s = await widget();
+    const data = s.chart.getData();
+    const at = (i) => ({ time: data[i].time, price: data[i].close });
+    s.chart.scrollToEnd();
+    const { from } = s.chart.getVisibleTimeRange();
+    const first = data.findIndex((bar) => bar.time >= from);
+    const behind = Math.max(0, first - 40);
+    for (const type of ['dateRange', 'priceRange', 'measure', 'infoLine', 'dateAndPriceRange', 'forecast']) {
+      s.chart.addDrawing({ type, anchors: [at(behind), at(behind + 12)] });
+    }
+    s.chart.addDrawing({ type: 'trendLine', anchors: [at(first + 5), at(first + 20)] });
+    return s;
+  },
+
+  /** Older bars on view, the newest off the plot: the way back to it stands in the corner, over the marks' row. */
+  async olderBars() {
+    const s = await widget();
+    const data = s.chart.getData();
+    s.chart.addIndicator('rsi');
+    s.chart.scrollBars(-Math.round(data.length / 2));
+    const shown = s.chart.getVisibleTimeRange();
+    s.chart.setMarks([{ id: 'x', time: shown.to, title: 'Trading halted', label: 'H', color: '#e5484d' }]);
+    const checks = () => (document.querySelector('.tcw-to-latest:not([hidden])') ? [] : ['no way back to the newest bar']);
+    return { ...s, checks };
   },
 
   /** The book, the volume profile and the heatmap on at once; the pointer on a level of the book: its readout. */
@@ -1430,6 +1609,62 @@ const SCENES = {
   },
 
   /**
+   * The crosshair a finger took by holding still, the finger lifted and put down elsewhere to move
+   * it: it is where the drag left it, not under the finger, and the chart has not panned.
+   */
+  async crosshairInHand() {
+    const s = await widget();
+    const surface = host.querySelector('canvas');
+    const origin = surface.getBoundingClientRect();
+    const plot = s.chart.getPlotRect();
+    const at = (x, y) => ({ clientX: origin.left + plot.x + plot.width * x, clientY: origin.top + plot.y + plot.height * y });
+    const finger = (type, point) => {
+      const touch = new Touch({ identifier: 1, target: surface, ...point });
+      const down = type === 'touchend' ? [] : [touch];
+      surface.dispatchEvent(new TouchEvent(type, { touches: down, targetTouches: down, changedTouches: [touch], bubbles: true, cancelable: true }));
+    };
+    const offset = () => Math.round(s.chart.viewport.getState().offset);
+    const before = offset();
+    finger('touchstart', at(0.5, 0.5));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    finger('touchend', at(0.5, 0.5));
+    finger('touchstart', at(0.8, 0.8));
+    finger('touchmove', at(0.7, 0.75));
+    finger('touchend', at(0.7, 0.75));
+    const checks = () => {
+      const cross = s.chart.crosshairHandler.getPosition();
+      if (!cross) return ['the crosshair went with the finger'];
+      const problems = [];
+      if (Math.abs(cross.x - (plot.x + plot.width * 0.4)) > 1 || Math.abs(cross.y - (plot.y + plot.height * 0.45)) > 1) problems.push('the crosshair did not move by as much as the finger');
+      if (offset() !== before) problems.push('the chart panned under a finger moving the crosshair');
+      return problems;
+    };
+    return { ...s, checks };
+  },
+
+  /**
+   * The account open under a chart of two panes and three indicators over the prices: those rows
+   * end inside the price pane, or are folded behind their count, and none lies over the pane below.
+   */
+  async shortPricePane() {
+    const s = await widget({ trading: true, instantOrders: true });
+    const last = lastClose(s.chart);
+    s.chart.connectExecution(new PaperExecutionAdapter({ markPrice: last }));
+    s.chart.addDrawing({ type: 'horizontalLine', anchors: [{ time: s.chart.getData().at(-20).time, price: last * 1.002 }] });
+    for (const id of ['ema', 'sma', 'bb', 'rsi', 'macd']) s.chart.addIndicator(id);
+    s.widget.toggleAccountPanel(true);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const checks = () => {
+      const plot = s.chart.getPlotRect();
+      const foot = host.querySelector('canvas').getBoundingClientRect().top + plot.y + plot.height;
+      return [...host.querySelectorAll('.tcw-ind-legend > .tcw-ind-legend-row')]
+        .filter((row) => row.offsetHeight > 0 && row.getBoundingClientRect().bottom > foot + 1)
+        .map((row) => `the row ${row.textContent} lies over the pane below`);
+    };
+    return { ...s, checks };
+  },
+
+  /**
    * The mouse pressed and held still on the plot: the floating tooltip of the bar under it, beside
    * the pointer and inside the plot. A pointer that only moves shows none: the legend says the bar.
    */
@@ -1717,7 +1952,8 @@ const SCENES = {
 
   /**
    * The symbol search open on symbols with their last price and day's change, two venues listing the
-   * same ticker and exchanges of ten letters: on a phone the exchange was cut ("SIMULA…").
+   * same ticker and exchanges of ten letters: on a phone the exchange was cut ("SIMULA…"), and a
+   * row stood at the top of its highlight.
    */
   async symbolSearch() {
     const s = await widget({
@@ -1728,11 +1964,22 @@ const SCENES = {
         { symbol: 'SOLUSDT', description: 'Solana / Tether', exchange: 'Binance', type: 'crypto', last: 142.318, changePercent: 0 },
         { symbol: 'VCB', description: 'Ngân hàng TMCP Ngoại thương Việt Nam', exchange: 'HOSE', type: 'stock', last: 61.2, pricePrecision: 2, changePercent: -0.65 },
         { symbol: 'XAUUSD', description: 'Gold spot', exchange: 'OANDA', type: 'forex' },
+        'PLAIN',
       ],
     });
     document.querySelector('.tcw-toolbar-symbol')?.click();
     await new Promise((resolve) => setTimeout(resolve, 400));
-    return s;
+    const checks = () => {
+      const rows = [...document.querySelectorAll('.tcw-ss-row')];
+      if (rows.length === 0) return ['no rows to check'];
+      return rows.flatMap((row) => {
+        const box = row.getBoundingClientRect();
+        const badge = row.querySelector('.tcw-ss-badge').getBoundingClientRect();
+        const off = (badge.top - box.top) - (box.bottom - badge.bottom);
+        return Math.abs(off) > 2 ? [`the row of ${row.dataset.symbol} is ${off.toFixed(1)} px off its middle`] : [];
+      });
+    };
+    return { ...s, checks };
   },
 
   /**

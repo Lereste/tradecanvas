@@ -5609,6 +5609,11 @@
           "kind": "boolean",
           "label": "Show labels",
           "default": true
+        },
+        "alwaysShowStats": {
+          "kind": "boolean",
+          "label": "Always show stats",
+          "default": false
         }
       }
     },
@@ -6966,7 +6971,7 @@
       {
         "name": "symbols",
         "type": "readonly (string | SymbolInfo)[]",
-        "doc": "The symbols on offer, as tickers or `SymbolInfo`. Only a name, `type`, `exchange` and `logo` are used, by the symbol search, the toolbar's symbol and the symbol info panel: price steps and hours given here are not applied to the chart (those come from the adapter's `resolveSymbol` or `chart.setSymbolInfo`)."
+        "doc": "The symbols on offer, as tickers or `SymbolInfo`. Only a name, `type`, `exchange` and `logo` are used, by the symbol search, the toolbar's symbol, the symbol info panel and, the logo, the chart's legend: price steps and hours given here are not applied to the chart (those come from the adapter's `resolveSymbol` or `chart.setSymbolInfo`)."
       },
       {
         "name": "timeframes",
@@ -7330,6 +7335,12 @@
         "kind": "boolean"
       },
       {
+        "name": "scalePriceOnly",
+        "type": "boolean",
+        "doc": "Fit the price axis to the bars alone: indicators and compare lines on it may run off the plot, where one far from the price would press the bars flat. Default `false`. Change it with `chart.setScalePriceOnly`.",
+        "kind": "boolean"
+      },
+      {
         "name": "density",
         "type": "ChartDensity",
         "doc": "How much room the chart leaves around its bars: `'comfortable'` (the default) or `'compact'`, the chart as it was before 2.0 (see `ChartDensity`). `barLayout` and `rightMargin` win over it. Change it with `chart.setDensity`. ChartWidget sets it from its `ui.density`.",
@@ -7446,6 +7457,12 @@
         "kind": "number"
       },
       {
+        "name": "entrance",
+        "type": "boolean",
+        "doc": "Bring the chart's first bars in from left to right, over half a second, as it is first drawn (default `false`, and `true` in `ChartWidget`, whose `chartOptions` turn it off). Once in a chart's life: not when the symbol or timeframe changes, nor on a tick or a page of older bars. The axes and the legend are there from the start.",
+        "kind": "boolean"
+      },
+      {
         "name": "pauseWhenHidden",
         "type": "boolean",
         "doc": "Stop drawing while no one can see the chart: scrolled off screen, or the page hidden (another tab, the app in the background). Data, indicators and alerts keep up; the frame missed is drawn on return. Default true. `suspend()` / `resume()` pause it from the host (a WebView's app paused).",
@@ -7454,7 +7471,7 @@
       {
         "name": "pageScroll",
         "type": "boolean",
-        "doc": "For a chart on a page that scrolls (an article, a phone screen): a one-finger vertical swipe and the plain mouse wheel scroll the page; a sideways swipe pans the chart, and two fingers or Ctrl + wheel (a trackpad pinch) zoom it. Presses on drawings, lines and axes stay the chart's. Default false: the chart takes every gesture over it.",
+        "doc": "For a chart on a page that scrolls (an article, a phone screen): a one-finger vertical swipe and the plain mouse wheel scroll the page; a sideways swipe or wheel pans the chart, and two fingers or Ctrl + wheel (a trackpad pinch) zoom it. Presses on drawings, lines and axes stay the chart's. Default false: the chart takes every gesture over it.",
         "kind": "boolean"
       },
       {
@@ -7554,7 +7571,11 @@
           "2x3",
           "3x2",
           "2x4",
-          "3x3"
+          "3x3",
+          "2x5",
+          "2x6",
+          "3x4",
+          "4x4"
         ]
       },
       {
@@ -7579,7 +7600,11 @@
           "2x3",
           "3x2",
           "2x4",
-          "3x3"
+          "3x3",
+          "2x5",
+          "2x6",
+          "3x4",
+          "4x4"
         ]
       },
       {
@@ -7689,6 +7714,12 @@
         "kind": "boolean"
       },
       {
+        "name": "scalePriceOnly",
+        "type": "boolean",
+        "doc": "Fit the price axis to the bars alone: indicators and compare lines on it may run off the plot, where one far from the price would press the bars flat. Default `false`. Change it with `chart.setScalePriceOnly`.",
+        "kind": "boolean"
+      },
+      {
         "name": "density",
         "type": "ChartDensity",
         "doc": "How much room the chart leaves around its bars: `'comfortable'` (the default) or `'compact'`, the chart as it was before 2.0 (see `ChartDensity`). `barLayout` and `rightMargin` win over it. Change it with `chart.setDensity`. ChartWidget sets it from its `ui.density`.",
@@ -7805,6 +7836,12 @@
         "kind": "number"
       },
       {
+        "name": "entrance",
+        "type": "boolean",
+        "doc": "Bring the chart's first bars in from left to right, over half a second, as it is first drawn (default `false`, and `true` in `ChartWidget`, whose `chartOptions` turn it off). Once in a chart's life: not when the symbol or timeframe changes, nor on a tick or a page of older bars. The axes and the legend are there from the start.",
+        "kind": "boolean"
+      },
+      {
         "name": "pauseWhenHidden",
         "type": "boolean",
         "doc": "Stop drawing while no one can see the chart: scrolled off screen, or the page hidden (another tab, the app in the background). Data, indicators and alerts keep up; the frame missed is drawn on return. Default true. `suspend()` / `resume()` pause it from the host (a WebView's app paused).",
@@ -7813,7 +7850,7 @@
       {
         "name": "pageScroll",
         "type": "boolean",
-        "doc": "For a chart on a page that scrolls (an article, a phone screen): a one-finger vertical swipe and the plain mouse wheel scroll the page; a sideways swipe pans the chart, and two fingers or Ctrl + wheel (a trackpad pinch) zoom it. Presses on drawings, lines and axes stay the chart's. Default false: the chart takes every gesture over it.",
+        "doc": "For a chart on a page that scrolls (an article, a phone screen): a one-finger vertical swipe and the plain mouse wheel scroll the page; a sideways swipe or wheel pans the chart, and two fingers or Ctrl + wheel (a trackpad pinch) zoom it. Presses on drawings, lines and axes stay the chart's. Default false: the chart takes every gesture over it.",
         "kind": "boolean"
       },
       {
@@ -8328,6 +8365,18 @@
           "type": "string",
           "doc": "What the chart shows, for screen readers; every chart describes itself (in English) without one.",
           "kind": "string"
+        },
+        {
+          "name": "emptyText",
+          "type": "string",
+          "doc": "What is written in the middle of the chart while it has nothing to show (\"No trades yet\"), in place of its axes: in your words, on one line, cut where it is too long. Nothing is written when left out. A gauge with no value shows its own dash instead.",
+          "kind": "string"
+        },
+        {
+          "name": "entrance",
+          "type": "boolean",
+          "doc": "Bring the chart in over half a second as it is first drawn (default `false`): bars and boxes grow, a donut and a sunburst turn open, a radar spreads from its centre, a line opens from left to right, a heatmap, a matrix and a 3D chart fade in. Once in a chart's life, when it is on screen and has something to show: not on new data.",
+          "kind": "boolean"
         }
       ]
     },
@@ -8344,7 +8393,7 @@
         {
           "name": "innerRadius",
           "type": "number",
-          "doc": "The hole as a share of the radius: `0.6` (default), `0` for a pie.",
+          "doc": "The hole as a share of the radius: `0.66` (default), `0` for a pie.",
           "kind": "number"
         },
         {
@@ -8407,6 +8456,18 @@
           "type": "string",
           "doc": "What the chart shows, for screen readers; every chart describes itself (in English) without one.",
           "kind": "string"
+        },
+        {
+          "name": "emptyText",
+          "type": "string",
+          "doc": "What is written in the middle of the chart while it has nothing to show (\"No trades yet\"), in place of its axes: in your words, on one line, cut where it is too long. Nothing is written when left out. A gauge with no value shows its own dash instead.",
+          "kind": "string"
+        },
+        {
+          "name": "entrance",
+          "type": "boolean",
+          "doc": "Bring the chart in over half a second as it is first drawn (default `false`): bars and boxes grow, a donut and a sunburst turn open, a radar spreads from its centre, a line opens from left to right, a heatmap, a matrix and a 3D chart fade in. Once in a chart's life, when it is on screen and has something to show: not on new data.",
+          "kind": "boolean"
         }
       ]
     },
@@ -8443,7 +8504,7 @@
         {
           "name": "maxRadius",
           "type": "number",
-          "doc": "The largest bubble's radius, px. Default `24`.",
+          "doc": "The largest bubble's radius, px. Default `16`.",
           "kind": "number"
         },
         {
@@ -8494,6 +8555,18 @@
           "type": "string",
           "doc": "What the chart shows, for screen readers; every chart describes itself (in English) without one.",
           "kind": "string"
+        },
+        {
+          "name": "emptyText",
+          "type": "string",
+          "doc": "What is written in the middle of the chart while it has nothing to show (\"No trades yet\"), in place of its axes: in your words, on one line, cut where it is too long. Nothing is written when left out. A gauge with no value shows its own dash instead.",
+          "kind": "string"
+        },
+        {
+          "name": "entrance",
+          "type": "boolean",
+          "doc": "Bring the chart in over half a second as it is first drawn (default `false`): bars and boxes grow, a donut and a sunburst turn open, a radar spreads from its centre, a line opens from left to right, a heatmap, a matrix and a 3D chart fade in. Once in a chart's life, when it is on screen and has something to show: not on new data.",
+          "kind": "boolean"
         }
       ]
     },
@@ -8565,6 +8638,18 @@
           "type": "string",
           "doc": "What the chart shows, for screen readers; every chart describes itself (in English) without one.",
           "kind": "string"
+        },
+        {
+          "name": "emptyText",
+          "type": "string",
+          "doc": "What is written in the middle of the chart while it has nothing to show (\"No trades yet\"), in place of its axes: in your words, on one line, cut where it is too long. Nothing is written when left out. A gauge with no value shows its own dash instead.",
+          "kind": "string"
+        },
+        {
+          "name": "entrance",
+          "type": "boolean",
+          "doc": "Bring the chart in over half a second as it is first drawn (default `false`): bars and boxes grow, a donut and a sunburst turn open, a radar spreads from its centre, a line opens from left to right, a heatmap, a matrix and a 3D chart fade in. Once in a chart's life, when it is on screen and has something to show: not on new data.",
+          "kind": "boolean"
         }
       ]
     },
@@ -8659,6 +8744,18 @@
           "type": "string",
           "doc": "What the chart shows, for screen readers; every chart describes itself (in English) without one.",
           "kind": "string"
+        },
+        {
+          "name": "emptyText",
+          "type": "string",
+          "doc": "What is written in the middle of the chart while it has nothing to show (\"No trades yet\"), in place of its axes: in your words, on one line, cut where it is too long. Nothing is written when left out. A gauge with no value shows its own dash instead.",
+          "kind": "string"
+        },
+        {
+          "name": "entrance",
+          "type": "boolean",
+          "doc": "Bring the chart in over half a second as it is first drawn (default `false`): bars and boxes grow, a donut and a sunburst turn open, a radar spreads from its centre, a line opens from left to right, a heatmap, a matrix and a 3D chart fade in. Once in a chart's life, when it is on screen and has something to show: not on new data.",
+          "kind": "boolean"
         }
       ]
     },
@@ -8751,6 +8848,18 @@
           "type": "string",
           "doc": "What the chart shows, for screen readers; every chart describes itself (in English) without one.",
           "kind": "string"
+        },
+        {
+          "name": "emptyText",
+          "type": "string",
+          "doc": "What is written in the middle of the chart while it has nothing to show (\"No trades yet\"), in place of its axes: in your words, on one line, cut where it is too long. Nothing is written when left out. A gauge with no value shows its own dash instead.",
+          "kind": "string"
+        },
+        {
+          "name": "entrance",
+          "type": "boolean",
+          "doc": "Bring the chart in over half a second as it is first drawn (default `false`): bars and boxes grow, a donut and a sunburst turn open, a radar spreads from its centre, a line opens from left to right, a heatmap, a matrix and a 3D chart fade in. Once in a chart's life, when it is on screen and has something to show: not on new data.",
+          "kind": "boolean"
         }
       ]
     },
@@ -8845,6 +8954,18 @@
           "type": "string",
           "doc": "What the chart shows, for screen readers; every chart describes itself (in English) without one.",
           "kind": "string"
+        },
+        {
+          "name": "emptyText",
+          "type": "string",
+          "doc": "What is written in the middle of the chart while it has nothing to show (\"No trades yet\"), in place of its axes: in your words, on one line, cut where it is too long. Nothing is written when left out. A gauge with no value shows its own dash instead.",
+          "kind": "string"
+        },
+        {
+          "name": "entrance",
+          "type": "boolean",
+          "doc": "Bring the chart in over half a second as it is first drawn (default `false`): bars and boxes grow, a donut and a sunburst turn open, a radar spreads from its centre, a line opens from left to right, a heatmap, a matrix and a 3D chart fade in. Once in a chart's life, when it is on screen and has something to show: not on new data.",
+          "kind": "boolean"
         }
       ]
     },
@@ -8933,6 +9054,18 @@
           "type": "string",
           "doc": "What the chart shows, for screen readers; every chart describes itself (in English) without one.",
           "kind": "string"
+        },
+        {
+          "name": "emptyText",
+          "type": "string",
+          "doc": "What is written in the middle of the chart while it has nothing to show (\"No trades yet\"), in place of its axes: in your words, on one line, cut where it is too long. Nothing is written when left out. A gauge with no value shows its own dash instead.",
+          "kind": "string"
+        },
+        {
+          "name": "entrance",
+          "type": "boolean",
+          "doc": "Bring the chart in over half a second as it is first drawn (default `false`): bars and boxes grow, a donut and a sunburst turn open, a radar spreads from its centre, a line opens from left to right, a heatmap, a matrix and a 3D chart fade in. Once in a chart's life, when it is on screen and has something to show: not on new data.",
+          "kind": "boolean"
         }
       ]
     },
@@ -9011,6 +9144,18 @@
           "type": "string",
           "doc": "What the chart shows, for screen readers; every chart describes itself (in English) without one.",
           "kind": "string"
+        },
+        {
+          "name": "emptyText",
+          "type": "string",
+          "doc": "What is written in the middle of the chart while it has nothing to show (\"No trades yet\"), in place of its axes: in your words, on one line, cut where it is too long. Nothing is written when left out. A gauge with no value shows its own dash instead.",
+          "kind": "string"
+        },
+        {
+          "name": "entrance",
+          "type": "boolean",
+          "doc": "Bring the chart in over half a second as it is first drawn (default `false`): bars and boxes grow, a donut and a sunburst turn open, a radar spreads from its centre, a line opens from left to right, a heatmap, a matrix and a 3D chart fade in. Once in a chart's life, when it is on screen and has something to show: not on new data.",
+          "kind": "boolean"
         }
       ]
     },
@@ -9022,6 +9167,12 @@
           "name": "data",
           "type": "EquityPoint[]",
           "required": true
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "doc": "The curve's name, beside the benchmark's over the plot and in the readout; none when left out.",
+          "kind": "string"
         },
         {
           "name": "drawdown",
@@ -9078,6 +9229,12 @@
           "kind": "boolean"
         },
         {
+          "name": "fillBase",
+          "type": "number",
+          "doc": "The value `fillArea` fills to: `0` for a drawdown, which hangs from it. Default: the bottom of the plot.",
+          "kind": "number"
+        },
+        {
           "name": "levels",
           "type": "EquityLevel[]",
           "doc": "Lines across the plot at fixed values (a break's level, a range's middle), with their values at the axis."
@@ -9092,6 +9249,22 @@
           "type": "boolean",
           "doc": "Whether the value scale widens to show every level and band: on unless `false`. Off, the scale is the curve's: a level outside it is left out, and a band is drawn only where it overlaps it.",
           "kind": "boolean"
+        },
+        {
+          "name": "marks",
+          "type": "EquityMark[]",
+          "doc": "Lines up the plot at moments (rebalances, deposits), with their names at the top."
+        },
+        {
+          "name": "spans",
+          "type": "EquitySpan[]",
+          "doc": "Tinted stretches of time under the curve (a drawdown picked out, an out-of-sample year)."
+        },
+        {
+          "name": "onPointClick",
+          "type": "(point: EquityPoint) => void",
+          "doc": "Called with the point nearest a click: anywhere up and down its place across the plot, as the pointer's readout picks it.",
+          "kind": "function"
         },
         {
           "name": "theme",
@@ -9114,6 +9287,18 @@
           "type": "string",
           "doc": "What the chart shows, for screen readers; every chart describes itself (in English) without one.",
           "kind": "string"
+        },
+        {
+          "name": "emptyText",
+          "type": "string",
+          "doc": "What is written in the middle of the chart while it has nothing to show (\"No trades yet\"), in place of its axes: in your words, on one line, cut where it is too long. Nothing is written when left out. A gauge with no value shows its own dash instead.",
+          "kind": "string"
+        },
+        {
+          "name": "entrance",
+          "type": "boolean",
+          "doc": "Bring the chart in over half a second as it is first drawn (default `false`): bars and boxes grow, a donut and a sunburst turn open, a radar spreads from its centre, a line opens from left to right, a heatmap, a matrix and a 3D chart fade in. Once in a chart's life, when it is on screen and has something to show: not on new data.",
+          "kind": "boolean"
         }
       ]
     },
@@ -9211,6 +9396,18 @@
           "type": "string",
           "doc": "What the chart shows, for screen readers; every chart describes itself (in English) without one.",
           "kind": "string"
+        },
+        {
+          "name": "emptyText",
+          "type": "string",
+          "doc": "What is written in the middle of the chart while it has nothing to show (\"No trades yet\"), in place of its axes: in your words, on one line, cut where it is too long. Nothing is written when left out. A gauge with no value shows its own dash instead.",
+          "kind": "string"
+        },
+        {
+          "name": "entrance",
+          "type": "boolean",
+          "doc": "Bring the chart in over half a second as it is first drawn (default `false`): bars and boxes grow, a donut and a sunburst turn open, a radar spreads from its centre, a line opens from left to right, a heatmap, a matrix and a 3D chart fade in. Once in a chart's life, when it is on screen and has something to show: not on new data.",
+          "kind": "boolean"
         }
       ]
     },
@@ -9242,7 +9439,7 @@
         {
           "name": "thickness",
           "type": "number",
-          "doc": "Ring width as a share of the radius. Default `0.14`.",
+          "doc": "Ring width as a share of the radius. Default `0.1`.",
           "kind": "number"
         },
         {
@@ -9328,6 +9525,18 @@
           "type": "string",
           "doc": "What the chart shows, for screen readers; every chart describes itself (in English) without one.",
           "kind": "string"
+        },
+        {
+          "name": "emptyText",
+          "type": "string",
+          "doc": "What is written in the middle of the chart while it has nothing to show (\"No trades yet\"), in place of its axes: in your words, on one line, cut where it is too long. Nothing is written when left out. A gauge with no value shows its own dash instead.",
+          "kind": "string"
+        },
+        {
+          "name": "entrance",
+          "type": "boolean",
+          "doc": "Bring the chart in over half a second as it is first drawn (default `false`): bars and boxes grow, a donut and a sunburst turn open, a radar spreads from its centre, a line opens from left to right, a heatmap, a matrix and a 3D chart fade in. Once in a chart's life, when it is on screen and has something to show: not on new data.",
+          "kind": "boolean"
         }
       ]
     },
@@ -9409,6 +9618,18 @@
           "type": "string",
           "doc": "What the chart shows, for screen readers; every chart describes itself (in English) without one.",
           "kind": "string"
+        },
+        {
+          "name": "emptyText",
+          "type": "string",
+          "doc": "What is written in the middle of the chart while it has nothing to show (\"No trades yet\"), in place of its axes: in your words, on one line, cut where it is too long. Nothing is written when left out. A gauge with no value shows its own dash instead.",
+          "kind": "string"
+        },
+        {
+          "name": "entrance",
+          "type": "boolean",
+          "doc": "Bring the chart in over half a second as it is first drawn (default `false`): bars and boxes grow, a donut and a sunburst turn open, a radar spreads from its centre, a line opens from left to right, a heatmap, a matrix and a 3D chart fade in. Once in a chart's life, when it is on screen and has something to show: not on new data.",
+          "kind": "boolean"
         }
       ]
     },
@@ -9507,6 +9728,18 @@
           "type": "string",
           "doc": "What the chart shows, for screen readers; every chart describes itself (in English) without one.",
           "kind": "string"
+        },
+        {
+          "name": "emptyText",
+          "type": "string",
+          "doc": "What is written in the middle of the chart while it has nothing to show (\"No trades yet\"), in place of its axes: in your words, on one line, cut where it is too long. Nothing is written when left out. A gauge with no value shows its own dash instead.",
+          "kind": "string"
+        },
+        {
+          "name": "entrance",
+          "type": "boolean",
+          "doc": "Bring the chart in over half a second as it is first drawn (default `false`): bars and boxes grow, a donut and a sunburst turn open, a radar spreads from its centre, a line opens from left to right, a heatmap, a matrix and a 3D chart fade in. Once in a chart's life, when it is on screen and has something to show: not on new data.",
+          "kind": "boolean"
         }
       ]
     },
@@ -9586,6 +9819,18 @@
           "type": "string",
           "doc": "What the chart shows, for screen readers; every chart describes itself (in English) without one.",
           "kind": "string"
+        },
+        {
+          "name": "emptyText",
+          "type": "string",
+          "doc": "What is written in the middle of the chart while it has nothing to show (\"No trades yet\"), in place of its axes: in your words, on one line, cut where it is too long. Nothing is written when left out. A gauge with no value shows its own dash instead.",
+          "kind": "string"
+        },
+        {
+          "name": "entrance",
+          "type": "boolean",
+          "doc": "Bring the chart in over half a second as it is first drawn (default `false`): bars and boxes grow, a donut and a sunburst turn open, a radar spreads from its centre, a line opens from left to right, a heatmap, a matrix and a 3D chart fade in. Once in a chart's life, when it is on screen and has something to show: not on new data.",
+          "kind": "boolean"
         }
       ]
     },
@@ -9654,6 +9899,18 @@
           "type": "string",
           "doc": "What the chart shows, for screen readers; every chart describes itself (in English) without one.",
           "kind": "string"
+        },
+        {
+          "name": "emptyText",
+          "type": "string",
+          "doc": "What is written in the middle of the chart while it has nothing to show (\"No trades yet\"), in place of its axes: in your words, on one line, cut where it is too long. Nothing is written when left out. A gauge with no value shows its own dash instead.",
+          "kind": "string"
+        },
+        {
+          "name": "entrance",
+          "type": "boolean",
+          "doc": "Bring the chart in over half a second as it is first drawn (default `false`): bars and boxes grow, a donut and a sunburst turn open, a radar spreads from its centre, a line opens from left to right, a heatmap, a matrix and a 3D chart fade in. Once in a chart's life, when it is on screen and has something to show: not on new data.",
+          "kind": "boolean"
         }
       ]
     },
@@ -9729,6 +9986,18 @@
           "type": "string",
           "doc": "What the chart shows, for screen readers; every chart describes itself (in English) without one.",
           "kind": "string"
+        },
+        {
+          "name": "emptyText",
+          "type": "string",
+          "doc": "What is written in the middle of the chart while it has nothing to show (\"No trades yet\"), in place of its axes: in your words, on one line, cut where it is too long. Nothing is written when left out. A gauge with no value shows its own dash instead.",
+          "kind": "string"
+        },
+        {
+          "name": "entrance",
+          "type": "boolean",
+          "doc": "Bring the chart in over half a second as it is first drawn (default `false`): bars and boxes grow, a donut and a sunburst turn open, a radar spreads from its centre, a line opens from left to right, a heatmap, a matrix and a 3D chart fade in. Once in a chart's life, when it is on screen and has something to show: not on new data.",
+          "kind": "boolean"
         }
       ]
     },
@@ -9809,6 +10078,18 @@
           "type": "string",
           "doc": "What the chart shows, for screen readers; every chart describes itself (in English) without one.",
           "kind": "string"
+        },
+        {
+          "name": "emptyText",
+          "type": "string",
+          "doc": "What is written in the middle of the chart while it has nothing to show (\"No trades yet\"), in place of its axes: in your words, on one line, cut where it is too long. Nothing is written when left out. A gauge with no value shows its own dash instead.",
+          "kind": "string"
+        },
+        {
+          "name": "entrance",
+          "type": "boolean",
+          "doc": "Bring the chart in over half a second as it is first drawn (default `false`): bars and boxes grow, a donut and a sunburst turn open, a radar spreads from its centre, a line opens from left to right, a heatmap, a matrix and a 3D chart fade in. Once in a chart's life, when it is on screen and has something to show: not on new data.",
+          "kind": "boolean"
         }
       ]
     },
@@ -9872,6 +10153,18 @@
           "type": "string",
           "doc": "What the chart shows, for screen readers; every chart describes itself (in English) without one.",
           "kind": "string"
+        },
+        {
+          "name": "emptyText",
+          "type": "string",
+          "doc": "What is written in the middle of the chart while it has nothing to show (\"No trades yet\"), in place of its axes: in your words, on one line, cut where it is too long. Nothing is written when left out. A gauge with no value shows its own dash instead.",
+          "kind": "string"
+        },
+        {
+          "name": "entrance",
+          "type": "boolean",
+          "doc": "Bring the chart in over half a second as it is first drawn (default `false`): bars and boxes grow, a donut and a sunburst turn open, a radar spreads from its centre, a line opens from left to right, a heatmap, a matrix and a 3D chart fade in. Once in a chart's life, when it is on screen and has something to show: not on new data.",
+          "kind": "boolean"
         }
       ]
     },
@@ -10011,6 +10304,18 @@
           "type": "string",
           "doc": "What the chart shows, for screen readers; every chart describes itself (in English) without one.",
           "kind": "string"
+        },
+        {
+          "name": "emptyText",
+          "type": "string",
+          "doc": "What is written in the middle of the chart while it has nothing to show (\"No trades yet\"), in place of its axes: in your words, on one line, cut where it is too long. Nothing is written when left out. A gauge with no value shows its own dash instead.",
+          "kind": "string"
+        },
+        {
+          "name": "entrance",
+          "type": "boolean",
+          "doc": "Bring the chart in over half a second as it is first drawn (default `false`): bars and boxes grow, a donut and a sunburst turn open, a radar spreads from its centre, a line opens from left to right, a heatmap, a matrix and a 3D chart fade in. Once in a chart's life, when it is on screen and has something to show: not on new data.",
+          "kind": "boolean"
         }
       ]
     },
@@ -10112,6 +10417,18 @@
           "type": "string",
           "doc": "What the chart shows, for screen readers; every chart describes itself (in English) without one.",
           "kind": "string"
+        },
+        {
+          "name": "emptyText",
+          "type": "string",
+          "doc": "What is written in the middle of the chart while it has nothing to show (\"No trades yet\"), in place of its axes: in your words, on one line, cut where it is too long. Nothing is written when left out. A gauge with no value shows its own dash instead.",
+          "kind": "string"
+        },
+        {
+          "name": "entrance",
+          "type": "boolean",
+          "doc": "Bring the chart in over half a second as it is first drawn (default `false`): bars and boxes grow, a donut and a sunburst turn open, a radar spreads from its centre, a line opens from left to right, a heatmap, a matrix and a 3D chart fade in. Once in a chart's life, when it is on screen and has something to show: not on new data.",
+          "kind": "boolean"
         }
       ]
     },
@@ -10153,6 +10470,18 @@
           "name": "labels",
           "type": "Partial<DashboardLabels>",
           "doc": "The panels' titles and the stats' names in your words; those left out stay in English."
+        },
+        {
+          "name": "entrance",
+          "type": "boolean",
+          "doc": "Bring its charts in as they are first drawn (`entrance` of the finance charts; default `false`): not again for a new result or theme.",
+          "kind": "boolean"
+        },
+        {
+          "name": "emptyText",
+          "type": "string",
+          "doc": "What its charts say while they have nothing to show (`emptyText` of the finance charts): a result with no equity curve yet.",
+          "kind": "string"
         }
       ]
     }
@@ -10213,7 +10542,7 @@
         {
           "name": "visibleRange",
           "type": "{ from: number; to: number; }",
-          "doc": "The times (ms) of the first and the last bar on view, as `chart.setVisibleRange()` takes them. With none, every bar is on view when they fit and the newest ones when they do not, as `chart.fitContent()` shows them."
+          "doc": "The times of the first and the last bar on view, as `chart.setVisibleRange()` takes them. With none, every bar is on view when they fit and the newest ones when they do not, as `chart.fitContent()` shows them."
         },
         {
           "name": "timeZone",
@@ -10277,6 +10606,12 @@
         {
           "name": "theme",
           "type": "ThemeName | Theme"
+        },
+        {
+          "name": "scalePriceOnly",
+          "type": "boolean",
+          "doc": "Fit the price axis to the bars alone: indicators and compare lines on it may run off the plot, where one far from the price would press the bars flat. Default `false`. Change it with `chart.setScalePriceOnly`.",
+          "kind": "boolean"
         },
         {
           "name": "density",

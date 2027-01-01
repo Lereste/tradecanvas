@@ -8,10 +8,12 @@ import type {
   Point,
   ViewportState,
   AnchorPoint,
+  ScreenArea,
 } from '@tradecanvas/commons';
 import { crispX, crispY } from '../charts/pixelGrid.js';
 import { drawAnchorHandles } from './handles.js';
 import { dashFor } from './drawingLook.js';
+import { areaAround, labelRoom, lineRoom, textRoom } from './drawnArea.js';
 import { isScreenAnchored, pixelToScreenPoint, screenPointToPixel } from './screenAnchors.js';
 import { priceToY, resolveBarIndex, timeToX, xToTime, yToPrice } from '../viewport/ScaleMapping.js';
 
@@ -47,6 +49,14 @@ export function distanceToSegment(point: Point, p1: Point, p2: Point): number {
   if (lenSq === 0) return Math.hypot(point.x - p1.x, point.y - p1.y);
   const t = Math.max(0, Math.min(1, ((point.x - p1.x) * dx + (point.y - p1.y) * dy) / lenSq));
   return Math.hypot(point.x - (p1.x + t * dx), point.y - (p1.y + t * dy));
+}
+
+/** Whether `point` is within `tolerance` of the edge of the upright box with `a` and `b` at opposite corners. */
+export function nearBoxEdge(point: Point, a: Point, b: Point, tolerance: number): boolean {
+  const left = Math.min(a.x, b.x), right = Math.max(a.x, b.x);
+  const top = Math.min(a.y, b.y), bottom = Math.max(a.y, b.y);
+  if (point.x < left - tolerance || point.x > right + tolerance || point.y < top - tolerance || point.y > bottom + tolerance) return false;
+  return !(point.x > left + tolerance && point.x < right - tolerance && point.y > top + tolerance && point.y < bottom - tolerance);
 }
 
 /** Whether `point` is within `tolerance` of the line through `pts` (and back to the start, with `close`). */
@@ -106,6 +116,28 @@ export abstract class DrawingBase implements DrawingPlugin {
       }
     }
     return best;
+  }
+
+  /** Null: always drawn. A tool that keeps by its points says so with `areaBy`. */
+  area(_state: DrawingState, _viewport: ViewportState): ScreenArea | null {
+    return null;
+  }
+
+  /**
+   * The area of a tool that draws by `points` only: its lines and handles, its
+   * text, and with `labels` the figures it writes beside them. A tool whose
+   * label is kept on the plot leaves `labels` out, so the label goes with the
+   * shape it belongs to.
+   */
+  protected areaBy(points: readonly Point[], state: DrawingState, labels = false): ScreenArea | null {
+    // Kept to the screen, it is always on it.
+    if (points.length === 0 || isScreenAnchored(this.descriptor)) return null;
+    return areaAround(points, lineRoom(state) + textRoom(state) + (labels ? labelRoom() : 0));
+  }
+
+  /** The drawing's points on screen. */
+  protected anchorPixels(state: DrawingState, viewport: ViewportState): Point[] {
+    return state.anchors.map((anchor) => this.anchorToPixel(anchor, viewport));
   }
 
   /** One of the drawing's options (see `descriptor.options`), its default when unset. */
@@ -273,6 +305,15 @@ export abstract class DrawingBase implements DrawingPlugin {
 
   protected renderAnchorHandles(ctx: CanvasRenderingContext2D, state: DrawingState, viewport: ViewportState): void {
     drawAnchorHandles(ctx, state, this.handlePoints(state, viewport));
+  }
+
+  /**
+   * The handles alone, for the drawing under the pointer: what `render` adds
+   * to a selected one. A tool that draws its handles another way, or none,
+   * says so here too.
+   */
+  renderHandles(ctx: CanvasRenderingContext2D, state: DrawingState, viewport: ViewportState): void {
+    this.renderAnchorHandles(ctx, state, viewport);
   }
 
   protected distanceToLine(point: Point, p1: Point, p2: Point): number {

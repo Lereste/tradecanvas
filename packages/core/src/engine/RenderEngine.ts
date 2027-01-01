@@ -1,14 +1,14 @@
-import { chartFont } from '../ui/chartType.js';
+import { axisFigureFont, chartFont } from '../ui/chartType.js';
 import { LayerType } from '@tradecanvas/commons';
-import type { Size, ViewportState, Theme, DataSeries, Rect, PaneStyle, IndicatorLevelLook } from '@tradecanvas/commons';
+import type { Size, ViewportState, Theme, DataSeries, Rect, PaneStyle, IndicatorLevelLook, DividerRect } from '@tradecanvas/commons';
 import type { VolumeProfileDraw } from '../charts/VolumeProfileRenderer.js';
 import { levelStrokes } from './levelLooks.js';
 import { priceToY, yToPrice, xToBarIndex, barIndexToX } from '../viewport/ScaleMapping.js';
-import { DARK_PRICE_LIMITS, LIGHT_PRICE_LIMITS, PRICE_AXIS_WIDTH, autoPricePrecision, contrastRatio, formatPrice, inkOn, lineDash, priceTagText, readableOn } from '@tradecanvas/commons';
+import { DARK_PRICE_LIMITS, LIGHT_PRICE_LIMITS, PRICE_AXIS_WIDTH, autoPricePrecision, contrastRatio, formatPrice, inkOn, lineDash, priceTagText, readableOn, withAlpha } from '@tradecanvas/commons';
 import { priceScaleText, stepTicks } from '../axis/PriceAxis.js';
 import { MIN_PANE_PLOT_HEIGHT, panelScale, panelTagText } from '../axis/panelAxisTexts.js';
 import { LayerManager } from './LayerManager.js';
-import { AXIS_LABEL_HEIGHT, labelTextColor, tagFill, darkInkReads, renderAxisValueLabels, layoutAxisValueLabels, drawAxisValueLabels, type AxisValueLabel, type FixedAxisTag } from '../ui/axisValueLabels.js';
+import { AXIS_LABEL_HEIGHT, labelTextColor, tagFill, darkInkReads, layoutAxisValueLabels, drawAxisValueLabels, type AxisValueLabel, type FixedAxisTag } from '../ui/axisValueLabels.js';
 import { RenderLoop } from './RenderLoop.js';
 import { DPRManager } from './DPRManager.js';
 import type { CanvasLayer } from './CanvasLayer.js';
@@ -41,11 +41,16 @@ import type { TradeZoneManager } from '../features/TradeZoneManager.js';
 import { AXIS_TAG_TEXT_INSET, fillTag } from '../ui/shapes.js';
 import { alignAxisTags, type AxisTagBox } from '../axis/alignAxisTags.js';
 import type { PriceLineKind } from '../ui/PriceLines.js';
+import { Entrance } from './entrance.js';
 
 /** Height of an indicator pane's title strip; the indicator draws below it. */
 const PANEL_HEADER_HEIGHT = 20;
 /** The bar across a pane's top, CSS px. */
 const PANE_DIVIDER_HEIGHT = 3;
+/** How thick the band over a divider under the pointer is: the divider and as much again on each side of it. */
+const LIT_DIVIDER_HEIGHT = 9;
+/** How much of the text's colour the band is: seen on both grounds, and the chart under it still read. */
+const LIT_DIVIDER_ALPHA = 0.16;
 /** The contrast a theme's own ink has on a limit's tag to be written there. */
 const LIMIT_INK_CONTRAST = 4.5;
 /** Height of a price limit's tag on the axis: a quote's and an indicator's value's. */
@@ -220,6 +225,8 @@ export interface RenderContext {
   numberLocale?: string;
   /** Write each indicator pane's name, and the values under the cursor, in its header (default). Off when the host labels panes itself. */
   paneTitles?: boolean;
+  /** The divider under the pointer or being dragged, as the layout places it: drawn lit. */
+  litDivider?: Pick<DividerRect, 'rect' | 'orientation'> | null;
   /** Draw registered overlay plugins for a layer (populated by the Chart). */
   renderOverlayPlugins?: ((ctx: CanvasRenderingContext2D, layer: 'main' | 'overlay' | 'ui') => void) | null;
 }
@@ -310,6 +317,7 @@ export class FrameRenderer {
     c.restore();
 
     this.renderPanels(c, ctx, panes, plan);
+    this.renderLitDivider(c, ctx);
 
     // Where the price axis's tags go, placed together so none covers another.
     const axisTags = this.axisTagPlan(ctx);
@@ -317,13 +325,17 @@ export class FrameRenderer {
     // --- Chart objects: limits, trade zones, drawings, orders, markers, alerts ---
     if (ctx.priceLimits) this.renderPriceLimits(c, viewport, theme, ctx.priceLimits, ctx.formatPrice, axisTags.limits);
     ctx.tradeZoneManager?.render(c, viewport, theme);
+    // Before the drawings, which leave off the plot what the axes will say.
+    ctx.drawingRenderer?.setLevelPricesOnAxis?.(this.tagsDrawingSpans(ctx) && ctx.priceAxis !== null);
     ctx.drawingRenderer?.render(c, viewport, theme);
     // The price lines (high, low, bid, ask, the last price) under the orders and positions,
     // whose labels sit on them when the price is near.
     ctx.priceLines?.render(c, viewport, theme, data);
     // The day's limits as drawn, for a last price that takes their colour at them (`lastPrice.limitColors`).
     const limitsDrawn = ctx.priceLimits && theme.style?.lastPrice.limitColors ? limitLines(ctx.priceLimits, theme) : undefined;
-    ctx.currentPriceLine?.renderLine(c, viewport, theme, limitsDrawn);
+    // How the series draws its newest bar, whose colour the last price takes; a line or an area says nothing.
+    const newestRises = data.length > 0 ? ctx.chartRenderer?.rises?.(data, data.length - 1) : undefined;
+    ctx.currentPriceLine?.renderLine(c, viewport, theme, limitsDrawn, newestRises);
     ctx.depthOverlay?.render(c, viewport, theme);
     ctx.tradingRenderer?.render(c, viewport, theme);
     ctx.signalMarkerManager?.render(c, viewport, theme);
@@ -349,10 +361,14 @@ export class FrameRenderer {
     // so position entry prices and order trigger prices are always visible.
     ctx.tradingRenderer?.renderAxisBadges(c, viewport, theme, axisTags.trading);
     ctx.priceLines?.renderAxisTags(c, viewport, theme, data, axisTags.quote);
-    ctx.currentPriceLine?.renderTag(c, viewport, theme, limitsDrawn);
+    ctx.currentPriceLine?.renderTag(c, viewport, theme, limitsDrawn, newestRises);
     ctx.timeAxis?.render(c, viewport, theme, data, ctx.timeAxisY);
     this.renderPanelAxes(c, ctx);
     this.renderDrawingSpans(c, ctx);
+  }
+
+  private tagsDrawingSpans(ctx: RenderContext): boolean {
+    return ctx.drawingAxisSpans !== false && ctx.crosshairHandler !== null;
   }
 
   /** The selected (or the drawn) drawing's span on the axes, over their labels and tags. */
@@ -360,7 +376,7 @@ export class FrameRenderer {
     ctx.crosshairHandler?.beginSpans?.();
     if (ctx.drawingAxisSpans === false || !ctx.drawingRenderer || !ctx.crosshairHandler) return;
     for (const span of ctx.drawingRenderer.axisSpans(ctx.viewport)) {
-      ctx.crosshairHandler.renderSpan(c, span, ctx.viewport, ctx.theme, ctx.data, ctx.timeAxisY, ctx.timeAxis?.labelColumns());
+      ctx.crosshairHandler.renderSpan(c, span, ctx.viewport, ctx.theme, ctx.data, ctx.timeAxisY, ctx.timeAxis?.labelColumns(), ctx.priceAxis?.labelRows());
     }
   }
 
@@ -424,6 +440,7 @@ export class FrameRenderer {
     ctx.crosshairHandler?.renderAxisLabels(c, viewport, theme, data, ctx.timeAxisY, ctx.priceAxis?.labelRows(), ctx.timeAxis?.labelColumns());
     ctx.priceAxisAddButton?.render(c, viewport, theme, ctx.crosshairHandler?.getPosition() ?? null);
     this.renderLegend(c, ctx);
+    ctx.chartMarkManager?.renderHover(c, viewport, theme);
     ctx.renderOverlayPlugins?.(c, 'ui');
     this.renderPanelHoverValues(c, ctx);
   }
@@ -490,6 +507,28 @@ export class FrameRenderer {
       });
     }
     return out;
+  }
+
+  /**
+   * The divider under the pointer, or being dragged, under a band: where a
+   * press resizes the pane. Along the divider itself, which is a top pane's
+   * lower edge and a side pane's inner one, and over the pane beside it too:
+   * so it is drawn after the panes and not in one's clip.
+   */
+  private renderLitDivider(c: CanvasRenderingContext2D, ctx: RenderContext): void {
+    const lit = ctx.litDivider;
+    if (!lit) return;
+    const { rect } = lit;
+    c.fillStyle = withAlpha(ctx.theme.text, LIT_DIVIDER_ALPHA);
+    if (lit.orientation === 'vertical') {
+      c.fillRect(Math.round(rect.x + (rect.width - LIT_DIVIDER_HEIGHT) / 2), rect.y, LIT_DIVIDER_HEIGHT, rect.height);
+      return;
+    }
+    const line = rect.y + rect.height / 2;
+    // A pane that starts at the line has its bar drawn under it: the band is about the bar.
+    const onBar = ctx.panels.some((p) => p.rect.y === line);
+    const middle = onBar ? line + PANE_DIVIDER_HEIGHT / 2 : line;
+    c.fillRect(rect.x, Math.round(middle - LIT_DIVIDER_HEIGHT / 2), rect.width, LIT_DIVIDER_HEIGHT);
   }
 
   /** Indicator panes: background, divider, name and the indicator itself (what the GPU didn't draw). */
@@ -617,9 +656,11 @@ export class FrameRenderer {
     const locale = ctx.numberLocale ?? 'en-US';
     // On a percent or indexed scale, as the scale reads (and pane tags already do), not a price.
     const relative = (viewport.scaleMode === 'percentage' || viewport.scaleMode === 'indexedTo100') && viewport.scaleBaseline;
+    // In the decimals the last price's tag has: two would write an average of 1.0834 as 1.08.
+    const decimals = viewport.pricePrecision ?? autoPricePrecision(viewport.priceRange.min, viewport.priceRange.max);
     const format = relative
       ? (v: number) => priceScaleText(v, viewport, 2, locale)
-      : ctx.formatPrice ?? ((v: number) => formatPrice(v, 2, locale));
+      : ctx.formatPrice ?? ((v: number) => formatPrice(v, decimals, locale));
     const labels: AxisValueLabel[] = values.map((v) => ({ y: priceToY(v.value, viewport), text: format(v.value), color: v.color }));
     return layoutAxisValueLabels(labels, { top: chartRect.y, bottom: chartRect.y + chartRect.height }, fixed);
   }
@@ -716,36 +757,33 @@ export class FrameRenderer {
       // Half a label's height: one whose text would run past the pane's edge, over its border and
       // the pane beside it (RSI's "0", a correlation's "−1.0"), is not written.
       const half = theme.font.sizeSmall / 2 + 1;
+      const tags = this.paneValueTags(ctx, panel, locale);
       for (const val of stepTicks(min, max, step)) {
         const y = priceToY(val, pv);
         if (y < insetRect.y || y > insetRect.y + insetRect.height) continue;
         if (y - half < pr.y || y + half > pr.y + pr.height) continue;
-        c.strokeStyle = axisLine;
-        c.beginPath();
-        hLine(c, axisX, axisX + 4, Math.round(y) + 0.5);
-        c.stroke();
+        // Nor one a tag would half cover.
+        if (tags.some((tag) => Math.abs(tag.y - y) < AXIS_LABEL_HEIGHT / 2 + half)) continue;
         c.fillStyle = axisText;
         // Where the chart's own scale writes its labels, and every tag on the axis its price.
         c.fillText(priceScaleText(val, pv, precision, locale), axisX + 1 + AXIS_TAG_TEXT_INSET, y);
       }
 
-      // The pane indicator's latest values, tagged on its axis.
-      const latest = ctx.indicatorValueLabels !== false
-        ? [panel.instanceId, ...(panel.members ?? [])].flatMap((id) => ctx.indicatorEngine?.getLatestValues(id) ?? [])
-        : null;
-      if (latest?.length) {
-        const labels = latest.map((v) => ({
-          y: priceToY(v.value, pv),
-          // On a percent pane, in percent like its scale.
-          text: panelTagText(v.value, pv, locale),
-          color: v.color,
-        }));
-        // An outlined tag is on the pane's own ground, where the pane has one.
-        renderAxisValueLabels(c, labels, axisX, ctx.viewport.priceAxisWidth ?? PRICE_AXIS_WIDTH,
-          { top: insetRect.y, bottom: insetRect.y + insetRect.height }, theme,
-          panel.style?.background ?? theme.style?.panes.background ?? theme.background);
-      }
+      // An outlined tag is on the pane's own ground, where the pane has one.
+      drawAxisValueLabels(c, tags, axisX, ctx.viewport.priceAxisWidth ?? PRICE_AXIS_WIDTH, theme,
+        panel.style?.background ?? theme.style?.panes.background ?? theme.background);
     }
+  }
+
+  /** The tags of a pane's latest values, where they stand on its axis. */
+  private paneValueTags(ctx: RenderContext, panel: PanelRenderInfo, locale: string): AxisValueLabel[] {
+    if (ctx.indicatorValueLabels === false) return [];
+    const pv = panel.viewport;
+    const labels = [panel.instanceId, ...(panel.members ?? [])]
+      .flatMap((id) => ctx.indicatorEngine?.getLatestValues(id) ?? [])
+      // On a percent pane, in percent like its scale.
+      .map((v) => ({ y: priceToY(v.value, pv), text: panelTagText(v.value, pv, locale), color: v.color }));
+    return layoutAxisValueLabels(labels, { top: pv.chartRect.y, bottom: pv.chartRect.y + pv.chartRect.height });
   }
 
   /** Crosshair lines inside the hovered indicator pane. */
@@ -820,7 +858,7 @@ export class FrameRenderer {
       const badge = ctx.crosshairHandler?.getMode() !== 'hidden';
       if (badge && cursorPos.x >= pr.x && cursorPos.x <= pr.x + pr.width && cursorPos.y >= pr.y && cursorPos.y <= pr.y + pr.height) {
         const valText = priceScaleText(yToPrice(cursorPos.y, pv), pv, precision, locale);
-        c.font = `bold ${theme.font.sizeSmall}px ${theme.font.family}`;
+        c.font = axisFigureFont(theme.font.sizeSmall, theme.font.family);
         const badgeW = (viewport.priceAxisWidth ?? PRICE_AXIS_WIDTH) - 2;
         const looks = crosshairLooks(theme);
         c.fillStyle = looks.labelBackground;
@@ -945,6 +983,8 @@ export class RenderEngine extends FrameRenderer {
   private gpu: GpuRenderer | null = null;
   /** A GPU whose context was lost, kept for when it comes back. */
   private lostGpu: GpuRenderer | null = null;
+  /** The first bars coming in, until they have (`setEntrance`). */
+  private entrance: Entrance | null = null;
 
   /** Called when the GPU context is lost and the engine has gone back to Canvas 2D. */
   onGpuLost: (() => void) | null = null;
@@ -970,7 +1010,11 @@ export class RenderEngine extends FrameRenderer {
     this.layerManager.createLayers();
     this.cacheLayerRefs();
 
-    this.renderLoop.setCallback((dirtyLayers) => this.render(dirtyLayers));
+    this.renderLoop.setCallback((dirtyLayers) => {
+      this.render(dirtyLayers);
+      // Here and not in `render`: a screenshot's frame, drawn while the chart is off screen, isn't one anyone sees.
+      this.playEntrance();
+    });
 
     this.dprManager.onResize((size, dpr) => {
       this.layerManager.resize(size, dpr, this.dprManager.getDeviceSize());
@@ -1045,6 +1089,23 @@ export class RenderEngine extends FrameRenderer {
 
   start(): void {
     this.renderLoop.start();
+  }
+
+  /** Bring the first bars drawn in from left to right (see `Entrance`): said before the chart has any. */
+  setEntrance(on: boolean): void {
+    this.entrance?.stop();
+    this.entrance = on ? new Entrance() : null;
+  }
+
+  /** The canvases the plots are on open together; the top one, with the legend and the crosshair, is left whole. */
+  private playEntrance(): void {
+    const ctx = this.renderCtx;
+    if (!this.entrance || !ctx || ctx.data.length === 0) return;
+    const { x, y, width, height } = ctx.viewport.chartRect;
+    if (!(width > 0) || !(height > 0)) return;
+    const bottom = Math.max(y + height, ...ctx.panels.map((p) => p.rect.y + p.rect.height));
+    const plots = this.layerManager.ownCanvases().filter((c) => c !== this.topLayer?.canvas);
+    if (!this.entrance.play(plots, { x, y, width, height: bottom - y })) this.entrance = null;
   }
 
   stop(): void {
@@ -1161,6 +1222,7 @@ export class RenderEngine extends FrameRenderer {
 
   destroy(): void {
     this.renderLoop.stop();
+    this.setEntrance(false);
     this.detachGpu();
     this.dprManager.destroy();
     this.layerManager.destroy();

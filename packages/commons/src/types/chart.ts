@@ -279,6 +279,12 @@ export interface ChartOptions {
    */
   autoScale?: boolean;
   /**
+   * Fit the price axis to the bars alone: indicators and compare lines on it
+   * may run off the plot, where one far from the price would press the bars
+   * flat. Default `false`. Change it with `chart.setScalePriceOnly`.
+   */
+  scalePriceOnly?: boolean;
+  /**
    * How much room the chart leaves around its bars: `'comfortable'` (the
    * default) or `'compact'`, the chart as it was before 2.0 (see
    * `ChartDensity`). `barLayout` and `rightMargin` win over it. Change it
@@ -356,6 +362,15 @@ export interface ChartOptions {
    */
   maxPixelRatio?: number;
   /**
+   * Bring the chart's first bars in from left to right, over half a second,
+   * as it is first drawn (default `false`, and `true` in `ChartWidget`, whose
+   * `chartOptions` turn it off). Once in a chart's life: not when
+   * the symbol or timeframe changes, nor on a tick or a page of older bars.
+   * The axes and the legend are there from the start. A reader who asked the
+   * system for less motion sees the bars at once.
+   */
+  entrance?: boolean;
+  /**
    * Stop drawing while no one can see the chart: scrolled off screen, or the
    * page hidden (another tab, the app in the background). Data, indicators
    * and alerts keep up; the frame missed is drawn on return. Default true.
@@ -365,8 +380,8 @@ export interface ChartOptions {
   /**
    * For a chart on a page that scrolls (an article, a phone screen): a
    * one-finger vertical swipe and the plain mouse wheel scroll the page; a
-   * sideways swipe pans the chart, and two fingers or Ctrl + wheel (a trackpad
-   * pinch) zoom it. Presses on drawings, lines and axes stay the chart's.
+   * sideways swipe or wheel pans the chart, and two fingers or Ctrl + wheel (a
+   * trackpad pinch) zoom it. Presses on drawings, lines and axes stay the chart's.
    * Default false: the chart takes every gesture over it.
    */
   pageScroll?: boolean;

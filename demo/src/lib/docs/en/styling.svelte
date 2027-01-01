@@ -150,6 +150,24 @@ chart.setFont(null)                         // the theme's own font again`}</cod
   later), so the icons after them stay sharp too.
 </p>
 
+<h2 id="entrance">The first bars coming in</h2>
+<p>
+  With <code>entrance: true</code> the chart's first bars come in from left to right, over half a
+  second, with the axes and the price legend there from the start. The widget does it by default;
+  a <code>Chart</code> of your own does when you ask. Where charts are opened and closed all day, a
+  trading desk say, <code>entrance: false</code> has the bars there at once.
+</p>
+<pre><code>{`new Chart(host, { entrance: true })
+new ChartWidget(host, { symbol: 'BTCUSDT', chartOptions: { entrance: false } })`}</code></pre>
+<p>
+  It plays once in a chart's life, when its first bars are drawn (a chart below the fold waits until
+  it is scrolled to): not on a change of symbol or timeframe, a tick or a page of older bars. A reader who
+  asked the system for less motion (<code>prefers-reduced-motion</code>) sees the bars at once. The
+  chart draws its frames as it would without it, and the browser moves a clip over them, so it
+  costs no frame of the chart's own, and a picture taken meanwhile is of the whole chart.
+  The finance charts take <code>entrance</code> too, each <a href={href('/docs/finance#entrance')}>in its own way</a>.
+</p>
+
 <h2>The golden ratio</h2>
 <p>
   Print keeps its proportions to the golden ratio, φ ≈ 1.618, so sizes that sit together relate the same way
@@ -181,7 +199,8 @@ chart.setFont(null)                         // the theme's own font again`}</cod
 <p>
   The widget draws its bars, buttons, icons and type bigger as it widens, so a 4K screen is not all small print:
   as set up to full HD, then a sixth of φ bigger from 1800 px wide, a third from 2560 (4K at 150%) and a half from
-  3400 (4K at 100%), each size to the even number nearest. The chart's axis type grows with it. <code>ui.scale</code> sets a scale of your own at every
+  3400 (4K at 100%), each size to the even number nearest. The chart's axis type grows with it, and so do the dialogs; the symbol search,
+  the indicators and the shortcuts are taller too on a tall screen, for more rows. <code>ui.scale</code> sets a scale of your own at every
   width; <code>1</code> keeps the sizes as they are.
 </p>
 
@@ -355,7 +374,7 @@ chart.on('styleChange', (e) => e.payload.layer)         // 'host' or 'user'`}</c
     <tr><td><code>panes.background</code>, <code>.separatorColor</code>, <code>.titleColor</code></td><td>Indicator panes: background, the bar at their top, their name.</td></tr>
     <tr><td><code>grid.horizontal.*</code>, <code>grid.vertical.*</code></td><td><code>visible</code>, <code>color</code>, <code>style</code> (<code>solid</code> · <code>dashed</code> · <code>dotted</code>), <code>width</code> — each way apart.</td></tr>
     <tr><td><code>grid.vertical.periodsOnly</code></td><td><code>true</code> rules the vertical grid where a period begins, not at the time axis's labels: at each day's first bar on an intraday chart, each month's on a chart of days, each year's on a chart of weeks or months, in the zone the axis shows. Where those would be closer than 40 px (a chart of days zoomed out to years) the next coarser period is ruled, and no line is drawn where no such period begins on view. It needs the time axis: with that switched off the lines are as without the key.</td></tr>
-    <tr><td><code>crosshair.horizontal.*</code>, <code>crosshair.vertical.*</code></td><td>The same four for the crosshair's lines (solid hairlines by default).</td></tr>
+    <tr><td><code>crosshair.horizontal.*</code>, <code>crosshair.vertical.*</code></td><td>The same four for the crosshair's lines (dashed hairlines by default).</td></tr>
     <tr><td><code>crosshair.labelBackground</code>, <code>.labelTextColor</code></td><td>The price and time pills on the axes, and on the panes' scales.</td></tr>
     <tr><td><code>axis.price.lineColor</code>, <code>.textColor</code>, <code>axis.time.*</code></td><td>Each axis's line and labels (the panes' scales take the price axis's).</td></tr>
     <tr><td><code>lastPrice.limitColors</code></td><td><code>true</code> draws the last price's line and tag in a day's limit's colour while the price is at that limit: the ceiling's at or over the ceiling, the floor's at or under the floor, the reference's at the reference price. Between them, and with no limits known, they keep the day's colour. At a limit its colour is over <code>lastPrice.labelBackground</code>, and the legend keeps the day's colours; the limit's own tag gives way to the last price's while the two would lie against each other. For a market with a day's limits whose boards colour prices by them; off unless you set it.</td></tr>
@@ -364,7 +383,7 @@ chart.on('styleChange', (e) => e.payload.layer)         // 'host' or 'user'`}</c
     <tr><td><code>legend.textColor</code>, <code>.labelColor</code></td><td>The legend's values, and its labels (O, H, L, Vol).</td></tr>
     <tr><td><code>legend.upColor</code>, <code>.downColor</code></td><td>A rise and a fall where a bar's values are read: the legend's close and change, the crosshair and pinned tooltips, the measure tool. They follow the series' unless set, so a chart that hides its candles (an overlay drawing its own) sets these and keeps them.</td></tr>
     <tr><td><code>lastPrice.visible</code>, <code>.upColor</code>, <code>.downColor</code>, <code>.style</code>, <code>.width</code></td><td>The last-price line and tag; their colours follow the series' unless set. The time left in the bar (<code>features.barCountdown</code>) hangs under the tag.</td></tr>
-    <tr><td><code>lastPrice.labelBackground</code>, <code>.labelTextColor</code></td><td>The last price's tag in one colour whatever the day's direction, and its text. Unset, the tag is the up or the down colour and its text the one that reads on it; the line keeps <code>upColor</code> and <code>downColor</code> either way. The countdown under the tag takes both.</td></tr>
+    <tr><td><code>lastPrice.labelBackground</code>, <code>.labelTextColor</code></td><td>The last price's tag in one colour whichever way the newest bar went, and its text. Unset, the tag is the up or the down colour, as the chart type draws its newest bar, a shade deeper where white words would not read on it (a candle from its own open, a hollow candle or a column from the close before; a line or an area, with no such bars, from the close before), and its text white, or dark on a very light colour; the line keeps <code>upColor</code> and <code>downColor</code> either way. The countdown under the tag takes both.</td></tr>
     <tr><td><code>volume.upColor</code>, <code>.downColor</code></td><td>The volume bars.</td></tr>
     <tr><td><code>sessionBreaks.color</code>, <code>.style</code>, <code>.width</code></td><td>The day, week and month breaks.</td></tr>
     <tr><td><code>highLow.color</code>, <code>watermark.color</code></td><td>The high and low lines, the watermark.</td></tr>
@@ -437,12 +456,14 @@ chart.getShapes()`}</code></pre>
 
 <h2 id="legend">The OHLCV legend</h2>
 <p>
-  The legend at the top of the chart opens with a title line: the symbol, the interval and the exchange, then the bar under the pointer (the last bar otherwise) on the same line, open, high, low, close and the change. The volume follows on a line of its own. Where the plot is too narrow for the title line, as on a phone, it wraps, and the volume ends the last line when it fits there. The chart names the symbol and interval from its stream and the exchange from the symbol's details; <code>setSymbolName('Bitcoin')</code> names it yourself until the symbol changes, and <code>showSymbol: false</code> leaves the title out. Each value keeps its place while its digits change, so it doesn't jitter on live ticks. It can be turned off, or trimmed to the rows you want. In the widget it takes the look's figures face, at the size of the indicator rows listed under it; <code>setUI</code> sets that again, after a <code>setLegend</code> of your own.
+  The legend at the top of the chart opens with a title line: the symbol, the interval and the exchange, then the bar under the pointer (the last bar otherwise) on the same line, open, high, low, close and the change. The volume follows on a line of its own. The four prices are in the bar's colour, a rise's or a fall's (<code>legend.upColor</code>, <code>legend.downColor</code>), and the change in its own. Where the plot is too narrow for the title line it wraps, and the volume ends the last line when it fits there. On a touch screen it does not wrap for the prices: the close and the change stay alone on the title's line, the volume after them where it fits, and all four prices and the volume show while a bar is under the crosshair; <code>briefOnTouch: false</code> wraps them there as under a mouse. The chart names the symbol and interval from its stream and the exchange from the symbol's details; <code>setSymbolName('Bitcoin')</code> names it yourself until the symbol changes, and <code>showSymbol: false</code> leaves the title out. A symbol whose details have a <code>logo</code> shows it before its name, and one without stays as it was; <code>setSymbolLogo('/logos/btc.svg')</code> gives one yourself until the symbol changes (on a widget's chart, <code>widget.getChart()</code>, over the one its <code>symbols</code> give), and <code>showLogo: false</code> leaves it out. A logo from another site has to be served with CORS headers: without them it is not drawn, as the chart could then not be saved as a picture. Each value keeps its place while its digits change, so it doesn't jitter on live ticks. It can be turned off, or trimmed to the rows you want. In the widget it takes the look's figures face, at the size of the indicator rows listed under it; <code>setUI</code> sets that again, after a <code>setLegend</code> of your own.
 </p>
 <pre><code>{`new Chart(host, { features: { legend: false } })   // no legend at all
 chart.setLegend({ visible: false })                  // or at any time
 chart.setLegend({
-  showSymbol: false, showOHLC: true, showChange: true, showVolume: false,
+  showSymbol: true, showLogo: false,                 // the title without the symbol's logo
+  showOHLC: true, showChange: true, showVolume: false,
+  briefOnTouch: false,                               // all four prices on a phone, wrapped
   position: 'top-right',
   fontSize: 11,
   fontFamily: 'Inter, sans-serif',                   // null: the theme's font

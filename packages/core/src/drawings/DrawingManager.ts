@@ -34,11 +34,13 @@ import { snapToBar, snapToValues, type MagnetMode } from './magnetSnap.js';
 import { cleanIntervals, shownOnInterval } from '../indicators/intervals.js';
 import { DrawingSelection } from './DrawingSelection.js';
 import { drawAnchorHandles, setHandleFocus, type HandleRef } from './handles.js';
-import { LINE_TINT_FILL, withAlpha } from '@tradecanvas/commons';
-import { DrawingDrag, shiftAnchors, type DragEdit } from './DrawingDrag.js';
-import { constrainedAnchor, keepsAngle } from './drawingEditing.js';
+import { LINE_TINT_FILL, barTimeUnit, timeInSeriesUnit, withAlpha, type BarTimeUnit } from '@tradecanvas/commons';
+import { DrawingDrag, shiftAnchors, shiftAnchorsBySteps, type DragEdit } from './DrawingDrag.js';
+import { constrainedAnchor, cornerAcross, handleCursor, keepsAngle, keepsSquare, squareAnchor, type DrawingCursor } from './drawingEditing.js';
 import { clampScreenPoints, isScreenAnchored, offsetScreenPoints, pixelToScreenPoint, screenPointToPixel, shiftScreenPoints } from './screenAnchors.js';
 import { textSize, beginExtent, endExtent, setDrawingPlot, type ExtentRect } from './drawingLook.js';
+import { forgetLabelBoxes } from './tools/labels.js';
+import { isOffPlot } from './drawnArea.js';
 import { drawingAxisSpan, isLevelLine, type AxisSpan } from './axisSpan.js';
 
 export type { DrawingOrderMove, DrawingPatch } from './drawingState.js';
@@ -59,7 +61,7 @@ const clipboard: { drawings: DrawingState[]; pastes: number } = { drawings: [], 
 const LEGACY_INDEX_LIMIT = 1e7;
 
 /** How far, px, a press may land from a drawing's line and from a handle of the selected one. */
-export type DrawingReach = Pick<PointerReach, 'line' | 'handle'>;
+export type DrawingReach = Pick<PointerReach, 'line' | 'handle' | 'kind'>;
 const MOUSE_REACH: DrawingReach = { line: 8, handle: 8 };
 /** Pointer travel (px) before a Ctrl/⌘-press on a drawing makes a copy; less only toggles its selection. */
 const COPY_START_PX = 8;
@@ -155,6 +157,8 @@ export class DrawingManager {
   /** The last arrow press: to merge a run of them into one undo step. */
   private lastNudge: { key: string; at: number; before: DrawingState[]; action: UndoableAction | null } | null = null;
   private dataGetter: (() => OHLCBar[]) | null = null;
+  /** The unit of the bars the drawings' times were last put in; null while there are none. */
+  private timesUnit: BarTimeUnit | null = null;
   /** Moves when a bar of the same array was replaced: see `setDataGetter`. */
   private dataRevision: () => number = () => 0;
   private amountMultiplier: number | undefined;
@@ -319,6 +323,9 @@ export class DrawingManager {
     if (this.registry.get(drawing.type)?.descriptor.creation === 'freehand' || this.onScreen(drawing.type)) return undefined;
     return {
       handleAt: (pos, d, handle) => {
+        // A box's corner: square from the corner across.
+        const across = this.mods.shift && keepsSquare(d.type) ? cornerAcross(d.anchors, handle) : undefined;
+        if (across) return squareAnchor(across, pos, viewport);
         // The point the dragged one is kept at 45° steps from: the one before it, or the next for the first.
         const other = keepsAngle(d.type) && d.anchors.length >= 2 && handle < d.anchors.length ? d.anchors[handle === 0 ? 1 : handle - 1] : undefined;
         if (this.mods.shift && other) return constrainedAnchor(other, pos, viewport);
@@ -384,8 +391,10 @@ export class DrawingManager {
    * drawingCreate for drawings gone and back (their alerts follow them),
    * drawingUpdate for changed or reordered ones.
    */
-  private applyHistory(next: DrawingState[]): void {
+  private applyHistory(kept: DrawingState[]): void {
     const before = new Map(this.drawings.map((d, index) => [d.id, { d, index }]));
+    // A step kept from before the bars changed unit has its times in the old one.
+    const next = kept.map((d) => this.withBarTimes(d));
     this.drawings = next;
     this.settleAfterHistory();
     const now = new Set(next.map((d) => d.id));
@@ -523,8 +532,7 @@ export class DrawingManager {
     for (let i = this.drawings.length - 1; i >= 0; i--) {
       const d = this.drawings[i];
       if (!this.shown(d) || d.paneId !== scope.pane) continue;
-      const plugin = this.registry.get(d.type);
-      if (!plugin?.hitTest(pos, d, scope.viewport, 8)) continue;
+      if (!this.takes(d, pos, scope.viewport, MOUSE_REACH.line, false)) continue;
       // Out of the selection, another selected drawing becomes the primary.
       if (!this.selection.has(d.id)) this.addToSelection(d.id);
       else this.deselect([d.id]);
@@ -645,6 +653,18 @@ export class DrawingManager {
     if (changed) this.eventCallback?.('drawingToolChange', { tool: type });
   }
 
+  /**
+   * Put the drawing tool or the eraser in hand away, a line half drawn with
+   * it: what a right-click does. False when neither was in hand.
+   */
+  putToolAway(): boolean {
+    if (!this.activeTool && !this.eraser) return false;
+    this.setActiveTool(null);
+    this.setEraser(false);
+    this.requestRender?.();
+    return true;
+  }
+
   /** When on, finishing a drawing keeps its tool active for the next one. */
   setStayInDrawingMode(enabled: boolean): void {
     this.stayInDrawingMode = enabled;
@@ -701,7 +721,7 @@ export class DrawingManager {
           type: source.type,
           anchors: this.onScreen(source.type)
             ? offsetScreenPoints(source.anchors, SCREEN_PASTE_STEP * clipboard.pastes)
-            : source.anchors.map((a) => ({ ...a, time: a.time + shift })),
+            : this.onBarTimes(source.anchors).map((a) => ({ ...a, time: a.time + shift })),
           style: { ...source.style },
           options: source.options ? cloneOptions(source.options) : undefined,
           intervals: source.intervals,
@@ -758,7 +778,8 @@ export class DrawingManager {
 
   /**
    * A press at `pos`. `reach` is how far from a line or a handle it still
-   * takes it, px: a finger's is wider than the mouse's 8.
+   * takes it, px: a finger's is wider than the mouse's 8. A finger also takes
+   * a filled shape by its inside, where a mouse's press is left to the chart.
    */
   onPointerDown(pos: Point, viewport: ViewportState, reach: DrawingReach = MOUSE_REACH): boolean {
     if (this.eraser) {
@@ -819,7 +840,9 @@ export class DrawingManager {
       // Moved on its own pane's scale, wherever the pointer goes.
       const on = this.viewportFor(primary?.paneId, viewport);
       const edit = primary && on ? this.dragEdit(primary, on) : undefined;
-      if (!on || !this.drag.move(pos, on, primary && this.registry.get(primary.type), edit)) return false;
+      // Shift keeps a move across or up and down; on a handle it is the angle or the square (`dragEdit`).
+      const straight = this.mods.shift && this.state === 'moving';
+      if (!on || !this.drag.move(pos, on, primary && this.registry.get(primary.type), edit, straight)) return false;
       this.requestRender?.();
       return true;
     }
@@ -870,7 +893,7 @@ export class DrawingManager {
     if (this.state === 'creating' || this.state === 'moving' || this.state === 'resizing' || this.eraser) return false;
     // On a handle of the selected drawing, Ctrl/⌘ reshapes it with the magnet turned over.
     if (this.beginHandleDrag(pos, main, reach)) return true;
-    const id = this.drawingAt(pos, main, reach.line);
+    const id = this.drawingAt(pos, main, reach.line, reach.kind === 'touch');
     if (!id) return false;
     this.pendingCopy = { pos, id };
     return true;
@@ -965,8 +988,14 @@ export class DrawingManager {
    * Move the selection `bars` bars across and `px` pixels down (an arrow
    * key; negative is left and up). Locked drawings stay. A run of presses
    * on the same selection is one undo step. False when nothing moved.
+   *
+   * With `stepAt` (the market's price step at a price), a drawing on the
+   * price pane moves up and down by whole steps instead, so its prices stay
+   * on the market's grid: for each of `px`, as many steps as come nearest a
+   * pixel, and one at least. A pane of indicators has no such grid, nor has
+   * a drawing fixed to the screen: those move by pixels.
    */
-  nudge(bars: number, px: number, main: ViewportState): boolean {
+  nudge(bars: number, px: number, main: ViewportState, stepAt?: (price: number) => number): boolean {
     if (this.state !== 'selected') return false;
     const targets = this.getSelectedDrawingIds()
       .map((id) => this.drawings.find((d) => d.id === id))
@@ -980,9 +1009,9 @@ export class DrawingManager {
     const moved = targets.filter((d) => {
       const viewport = this.viewportFor(d.paneId, main);
       if (!viewport) return false;
-      d.anchors = this.onScreen(d.type)
-        ? shiftScreenPoints(d.anchors, bars * (viewport.barWidth + viewport.barSpacing), px, viewport)
-        : shiftAnchors(d.anchors, bars, px, viewport);
+      if (this.onScreen(d.type)) d.anchors = shiftScreenPoints(d.anchors, bars * (viewport.barWidth + viewport.barSpacing), px, viewport);
+      else if (stepAt && d.paneId === undefined) d.anchors = shiftAnchorsBySteps(d.anchors, bars, px, viewport, stepAt);
+      else d.anchors = shiftAnchors(d.anchors, bars, px, viewport);
       return true;
     });
     if (moved.length === 0) return false;
@@ -1102,13 +1131,15 @@ export class DrawingManager {
   // --- Drawing CRUD ---
 
   getDrawings(): DrawingState[] {
+    this.followBarUnit();
     return this.drawings;
   }
 
   setDrawings(states: DrawingState[]): void {
     this.dropCopyGesture();
     reserveIds(states);
-    this.drawings = this.upgradeLegacyAnchors(states).map((given) => {
+    this.drawings = this.upgradeLegacyAnchors(states).map((state) => {
+      const given = this.withBarTimes(state);
       // A name is kept as `updateDrawing` keeps one: trimmed, cut to length, none when blank.
       const named = given.name === undefined || given.name === cleanDrawingName(given.name) ? given : withName(given, cleanDrawingName(given.name));
       const d = this.onScreen(named.type) ? { ...named, anchors: clampScreenPoints(named.anchors) } : named;
@@ -1235,6 +1266,7 @@ export class DrawingManager {
    * or null; as drawn on `viewport`'s scale when given.
    */
   priceAt(id: string, time: number, viewport?: ViewportState): number[] | null {
+    this.followBarUnit();
     const drawing = this.drawings.find((d) => d.id === id);
     if (!drawing) return null;
     const prices = this.registry.get(drawing.type)?.priceAt?.(drawing, time, viewport) ?? null;
@@ -1335,7 +1367,7 @@ export class DrawingManager {
     if (patch.anchors) {
       drawing.anchors = this.onScreen(drawing.type)
         ? clampScreenPoints(patch.anchors)
-        : patch.anchors.map((a) => ({ time: a.time, price: a.price }));
+        : this.onBarTimes(patch.anchors).map((a) => ({ time: a.time, price: a.price }));
     }
     if (patch.style) drawing.style = { ...drawing.style, ...patch.style };
     if (patch.options) {
@@ -1378,7 +1410,7 @@ export class DrawingManager {
     const index = this.drawings.findIndex((d) => d.id === id);
     if (index < 0) return;
     if (cancel) {
-      this.drawings[index] = before;
+      this.drawings[index] = this.withBarTimes(before);
       this.requestRender?.();
     } else if (JSON.stringify(before) !== JSON.stringify(this.drawings[index])) {
       this.record({ type: 'drawingModify', before, after: cloneDrawing(this.drawings[index]) });
@@ -1405,7 +1437,7 @@ export class DrawingManager {
       id,
       type: state.type,
       // A screen drawing's points are shares of the plot: a time and a price given for one land on its edges.
-      anchors: this.onScreen(state.type) ? clampScreenPoints(state.anchors) : state.anchors.map((a) => ({ ...a })),
+      anchors: this.onScreen(state.type) ? clampScreenPoints(state.anchors) : this.onBarTimes(state.anchors).map((a) => ({ ...a })),
       style: { ...this.activeStyle, ...state.style },
       visible: state.visible ?? true,
       locked: state.locked ?? false,
@@ -1447,6 +1479,40 @@ export class DrawingManager {
         return { ...a, time: data[idx].time };
       }),
     }));
+  }
+
+  /**
+   * Anchors with their times in the bars' unit, whichever they were given in:
+   * the tools and a drag reckon with them as they are. Without bars they wait
+   * for some (`followBarUnit`).
+   */
+  private onBarTimes(anchors: AnchorPoint[]): AnchorPoint[] {
+    const data = this.dataGetter?.();
+    if (!data || data.length === 0) {
+      this.timesUnit = null;
+      return anchors;
+    }
+    return anchors.map((a) => {
+      const time = timeInSeriesUnit(a.time, data);
+      return time === a.time ? a : { ...a, time };
+    });
+  }
+
+  /** A drawing with its times in the bars' unit; itself when they are. One kept to the screen has none. */
+  private withBarTimes(d: DrawingState): DrawingState {
+    if (this.onScreen(d.type)) return d;
+    const anchors = this.onBarTimes(d.anchors);
+    return anchors.every((a, i) => a === d.anchors[i]) ? d : { ...d, anchors };
+  }
+
+  /** Put the drawings' times in the bars' unit once bars came, or came in the other one. */
+  private followBarUnit(): void {
+    const data = this.dataGetter?.();
+    if (!data || data.length === 0) return;
+    const unit = barTimeUnit(data);
+    if (unit === this.timesUnit) return;
+    this.timesUnit = unit;
+    this.drawings = this.drawings.map((d) => this.withBarTimes(d));
   }
 
   removeDrawing(id: string): void {
@@ -1528,6 +1594,7 @@ export class DrawingManager {
   }
 
   duplicateDrawing(id: string): string | null {
+    this.followBarUnit();
     const drawing = this.drawings.find(d => d.id === id);
     if (!drawing) return null;
 
@@ -1573,6 +1640,7 @@ export class DrawingManager {
   // --- Render ---
 
   render(ctx: CanvasRenderingContext2D, viewport: ViewportState): void {
+    this.followBarUnit();
     // Each drawing is clipped to its own pane's plot (renderIsolated).
     ctx.save();
     // The context carries its text state over from the last frame, and the
@@ -1592,7 +1660,7 @@ export class DrawingManager {
         if (!this.shown(drawing)) continue;
         const plugin = this.registry.get(drawing.type);
         const on = this.viewportFor(drawing.paneId, viewport);
-        if (!plugin || !on) continue;
+        if (!plugin || !on || offPlot(plugin, drawing, on)) continue;
         beginExtent();
         let covered: ExtentRect | null = null;
         try {
@@ -1657,6 +1725,8 @@ export class DrawingManager {
     const placed = this.creator.current?.anchors;
     const last = placed && placed.length > 0 ? placed[placed.length - 1] : undefined;
     if (this.mods.shift && last && keepsAngle(type)) return constrainedAnchor(last, pos, viewport);
+    // And a box square from its first corner.
+    if (this.mods.shift && last && keepsSquare(type)) return squareAnchor(last, pos, viewport);
     return this.snapToOHLC(time, price, viewport, paneId);
   }
 
@@ -1726,7 +1796,7 @@ export class DrawingManager {
   private erasableAt(pos: Point, scope: { pane: string | undefined; viewport: ViewportState }, tolerance = MOUSE_REACH.line): string | null {
     for (let i = this.drawings.length - 1; i >= 0; i--) {
       const d = this.drawings[i];
-      if (!this.shown(d) || d.locked || d.paneId !== scope.pane) continue;
+      if (d.locked || !this.onPlot(d, scope)) continue;
       if (this.registry.get(d.type)?.hitTest(pos, d, scope.viewport, tolerance)) return d.id;
     }
     return null;
@@ -1766,23 +1836,69 @@ export class DrawingManager {
   }
 
   /**
-   * Cursor for hovering `pos`: 'move' over a handle of the selected drawing,
-   * 'pointer' over any drawing that can be grabbed, otherwise null. Null too
-   * while a drawing tool is active (the chart keeps its crosshair).
+   * The topmost visible drawing under `pos` (locked ones too), or null. A
+   * filled shape is under it on its lines and its text; `inside` counts its
+   * fill too, as a finger's press does.
    */
-  /** The topmost visible drawing under `pos` (locked ones too), or null. */
-  drawingAt(pos: Point, viewport: ViewportState, tolerance = MOUSE_REACH.line): string | null {
+  drawingAt(pos: Point, viewport: ViewportState, tolerance = MOUSE_REACH.line, inside = false): string | null {
     const scope = this.scopeAt(pos, viewport);
     if (!scope) return null;
     for (let i = this.drawings.length - 1; i >= 0; i--) {
       const d = this.drawings[i];
-      if (!this.shown(d) || d.paneId !== scope.pane) continue;
-      if (this.registry.get(d.type)?.hitTest(pos, d, scope.viewport, tolerance)) return d.id;
+      if (!this.onPlot(d, scope)) continue;
+      if (this.takes(d, pos, scope.viewport, tolerance, inside)) return d.id;
+      // On one of its handles too, which can lie in its fill (a circle's middle): what a press there takes.
+      if (!inside && (d.id === this.selection.primary ? this.handleAt(d, pos, scope.viewport, MOUSE_REACH.handle) : this.freeHandleAt(d, pos, scope.viewport, MOUSE_REACH.handle)) >= 0) return d.id;
     }
     return null;
   }
 
-  hoverCursorAt(pos: Point, main: ViewportState): 'move' | 'pointer' | null {
+  /**
+   * Whether `d` is on the pane of `scope` to be pressed. One off the plot is
+   * not drawn, so it is nowhere: not where its words were last either.
+   */
+  private onPlot(d: DrawingState, scope: { pane: string | undefined; viewport: ViewportState }): boolean {
+    const plugin = this.registry.get(d.type);
+    return !!plugin && d.paneId === scope.pane && this.shown(d) && !offPlot(plugin, d, scope.viewport);
+  }
+
+  /**
+   * Whether a press at `pos` takes `d`. A mouse's takes a filled shape by its
+   * lines and text only, so the chart is dragged under a large box; `inside`
+   * counts its fill too (a finger's press, which has no border to aim at).
+   */
+  private takes(d: DrawingState, pos: Point, viewport: ViewportState, tolerance: number, inside: boolean): boolean {
+    const plugin = this.registry.get(d.type);
+    if (!plugin) return false;
+    return !inside && plugin.hitTestOutline ? plugin.hitTestOutline(pos, d, viewport, tolerance) : plugin.hitTest(pos, d, viewport, tolerance);
+  }
+
+  /**
+   * The handle of `d` at `pos` that the press selecting it would take, or -1:
+   * a drawing not yet selected shows its handles under the pointer, and
+   * dragging one reshapes it at once. Not one of a selection (only the
+   * primary's handles reshape), nor a locked one.
+   */
+  private freeHandleAt(d: DrawingState, pos: Point, viewport: ViewportState, tolerance: number): number {
+    if (!this.registry.get(d.type)?.renderHandles || this.selection.has(d.id)) return -1;
+    return this.handleAt(d, pos, viewport, tolerance);
+  }
+
+  /** The handle of `d` at `pos`, or -1; a locked drawing, or one with points missing (a layout of the host's), has none. */
+  private handleAt(d: DrawingState, pos: Point, viewport: ViewportState, tolerance: number): number {
+    const plugin = this.registry.get(d.type);
+    if (!plugin || d.locked || d.anchors.length < plugin.descriptor.requiredAnchors) return -1;
+    return plugin.hitTestAnchor(pos, d, viewport, tolerance);
+  }
+
+  /**
+   * Cursor for hovering `pos`: over a handle of the selected drawing, the way
+   * it goes ('ns-resize' or 'ew-resize' for one that goes one way, 'move' for
+   * one that goes anywhere); 'pointer' over any drawing that can be grabbed,
+   * otherwise null. Null too while a drawing tool is active (the chart keeps
+   * its crosshair).
+   */
+  hoverCursorAt(pos: Point, main: ViewportState): DrawingCursor | null {
     const found = this.hoverAt(pos, main);
     const handleChanged = found.handle?.id !== this.hoverHandle?.id || found.handle?.index !== this.hoverHandle?.index;
     this.hoverHandle = found.handle;
@@ -1822,7 +1938,18 @@ export class DrawingManager {
     if (!drawing || drawing.locked || !this.shown(drawing)) return;
     const plugin = this.registry.get(drawing.type);
     const on = this.viewportFor(drawing.paneId, viewport);
-    if (plugin && on) renderIsolated(ctx, plugin, drawing, on, false, true);
+    if (!plugin || !on || offPlot(plugin, drawing, on)) return;
+    renderIsolated(ctx, plugin, drawing, on, false, true);
+    // Its handles too, before it is selected: where a press reshapes it. The eraser takes it whole.
+    if (!plugin.renderHandles || this.eraser) return;
+    setHandleFocus({ primary: drawing.id, hover: this.hoverHandle, drag: null });
+    // What a tool shows with its handles goes over its own labels, not around them.
+    forgetLabelBoxes();
+    try {
+      inPlot(ctx, on, () => plugin.renderHandles?.(ctx, drawing, on));
+    } finally {
+      setHandleFocus(null);
+    }
   }
 
   /**
@@ -1859,8 +1986,8 @@ export class DrawingManager {
     return extent && viewport ? { ...extent, color: drawing.style.color, viewport } : null;
   }
 
-  /** What the pointer is over: a handle of the selected drawing, or a drawing, and the cursor for it. */
-  private hoverAt(pos: Point, main: ViewportState): { cursor: 'move' | 'pointer' | null; handle: HandleRef | null; drawing: string | null } {
+  /** What the pointer is over: a drawing's handle, or a drawing, and the cursor for it. */
+  private hoverAt(pos: Point, main: ViewportState): { cursor: DrawingCursor | null; handle: HandleRef | null; drawing: string | null } {
     const none = { cursor: null, handle: null, drawing: null };
     const scope = this.scopeAt(pos, main);
     if (!scope) return none;
@@ -1870,73 +1997,69 @@ export class DrawingManager {
       return { ...none, cursor: erasable ? 'pointer' : null, drawing: erasable };
     }
     if (this.activeTool || this.state === 'creating') return none;
-    const tolerance = MOUSE_REACH.handle;
-    const viewport = scope.viewport;
-    if (this.selection.primary) {
-      const selected = this.drawings.find((d) => d.id === this.selection.primary);
-      const plugin = selected && this.shown(selected) && !selected.locked && selected.paneId === scope.pane ? this.registry.get(selected.type) : undefined;
-      const index = selected && plugin ? plugin.hitTestAnchor(pos, selected, viewport, tolerance) : -1;
-      if (selected && index >= 0) return { cursor: 'move', handle: { id: selected.id, index }, drawing: selected.id };
+    const found = this.pressedAt(pos, scope, MOUSE_REACH);
+    const plugin = found && this.registry.get(found.drawing.type);
+    // A locked drawing on top keeps the press from what is under it, and does nothing with it.
+    if (!found || !plugin || found.drawing.locked) return none;
+    const { drawing, handle } = found;
+    if (handle < 0) return { cursor: 'pointer', handle: null, drawing: drawing.id };
+    // The cursor says which way the handle goes; a drawing kept to the screen has pixels for points, and goes any way.
+    const cursor = this.onScreen(drawing.type) ? 'move' : handleCursor(drawing, plugin, handle, pos, scope.viewport);
+    return { cursor, handle: { id: drawing.id, index: handle }, drawing: drawing.id };
+  }
+
+  /**
+   * What a press at `pos` takes: a drawing, and which of its handles (-1 for
+   * the drawing itself). The primary of the selection comes first, its
+   * handles and then its lines, over whatever lies on it; then the topmost.
+   * The cursor asks it too, so it never promises what the press doesn't do.
+   */
+  private pressedAt(pos: Point, scope: { pane: string | undefined; viewport: ViewportState }, reach: DrawingReach): { drawing: DrawingState; handle: number } | null {
+    // A finger takes a filled shape by its inside; a mouse's press there is the chart's.
+    const finger = reach.kind === 'touch';
+    const primary = this.drawings.find((d) => d.id === this.selection.primary);
+    if (primary && !primary.locked && this.onPlot(primary, scope)) {
+      const handle = this.handleAt(primary, pos, scope.viewport, reach.handle);
+      if (handle >= 0 || this.takes(primary, pos, scope.viewport, reach.line, finger)) return { drawing: primary, handle };
     }
     for (let i = this.drawings.length - 1; i >= 0; i--) {
-      const d = this.drawings[i];
-      if (!this.shown(d) || d.locked || d.paneId !== scope.pane) continue;
-      const plugin = this.registry.get(d.type);
-      if (plugin?.hitTest(pos, d, viewport, MOUSE_REACH.line)) return { cursor: 'pointer', handle: null, drawing: d.id };
+      const drawing = this.drawings[i];
+      if (!this.onPlot(drawing, scope)) continue;
+      // A handle shown under the pointer is taken with the press that selects its drawing: one
+      // drag reshapes it. A finger rested on none before landing, and moves the drawing whole.
+      const handle = finger ? -1 : this.freeHandleAt(drawing, pos, scope.viewport, reach.handle);
+      if (handle >= 0 || this.takes(drawing, pos, scope.viewport, reach.line, finger)) return { drawing, handle };
     }
-    return none;
+    return null;
   }
 
   private handleSelectionClick(pos: Point, main: ViewportState, reach: DrawingReach): boolean {
-    const tolerance = reach.line;
     const scope = this.scopeAt(pos, main);
     if (!scope) return false;
-    const viewport = scope.viewport;
-
-    // If already selected, check for anchor drag
-    if (this.selection.primary) {
-      const drawing = this.drawings.find((d) => d.id === this.selection.primary);
-      if (drawing && this.shown(drawing) && !drawing.locked && drawing.paneId === scope.pane) {
-        const plugin = this.registry.get(drawing.type);
-        if (plugin) {
-          const anchorIdx = plugin.hitTestAnchor(pos, drawing, viewport, reach.handle);
-          if (anchorIdx >= 0) {
-            this.state = 'resizing';
-            this.drag.beginResize(pos, drawing, anchorIdx);
-            return true;
-          }
-          if (plugin.hitTest(pos, drawing, viewport, tolerance)) {
-            this.beginMove(pos, drawing);
-            return true;
-          }
-        }
-      }
-    }
-
-    // Try to select a drawing
-    for (let i = this.drawings.length - 1; i >= 0; i--) {
-      const drawing = this.drawings[i];
-      if (!this.shown(drawing) || drawing.paneId !== scope.pane) continue;
-      const plugin = this.registry.get(drawing.type);
-      if (!plugin) continue;
-      if (plugin.hitTest(pos, drawing, viewport, tolerance)) {
+    const found = this.pressedAt(pos, scope, reach);
+    if (found) {
+      const { drawing, handle } = found;
+      if (drawing.id !== this.selection.primary || drawing.locked) {
         // Part of the selection: it becomes the primary, the rest stays. Else it
         // is selected with its group.
         if (this.selection.has(drawing.id)) this.selection.focus(drawing.id);
         else this.selection.only(drawing.id, this.groupMates(drawing));
         this.requestRender?.();
-        if (drawing.locked) {
-          // A locked drawing can be selected but not moved — let the same
-          // press pan the chart instead of swallowing it.
-          this.state = 'selected';
-          return false;
-        }
-        // The press that selects a drawing also grabs it: dragging moves it
-        // straight away. Selecting first and needing a second drag felt like
-        // the chart was stuck.
-        this.beginMove(pos, drawing);
-        return true;
       }
+      if (drawing.locked) {
+        // A locked drawing can be selected but not moved — let the same
+        // press pan the chart instead of swallowing it.
+        this.state = 'selected';
+        return false;
+      }
+      // The press that selects a drawing also grabs it, or its handle:
+      // dragging moves it straight away. Selecting first and needing a second
+      // drag felt like the chart was stuck.
+      if (handle >= 0) {
+        this.state = 'resizing';
+        this.drag.beginResize(pos, drawing, handle);
+      } else this.beginMove(pos, drawing);
+      return true;
     }
 
     // Clicked empty space — deselect
@@ -1976,6 +2099,12 @@ function glowLines(ctx: CanvasRenderingContext2D, color: string): () => void {
   };
 }
 
+/** Whether nothing of `drawing` can be on the plot of the pane it is on, as its tool tells it (`DrawingPlugin.area`). */
+function offPlot(plugin: DrawingPlugin, drawing: DrawingState, viewport: ViewportState): boolean {
+  const area = plugin.area?.(drawing, viewport);
+  return !!area && isOffPlot(area, viewport.chartRect);
+}
+
 function renderIsolated(
   ctx: CanvasRenderingContext2D,
   plugin: DrawingPlugin,
@@ -1984,17 +2113,27 @@ function renderIsolated(
   selected: boolean,
   hovered = false,
 ): void {
+  inPlot(ctx, viewport, () => {
+    const unglow = hovered ? glowLines(ctx, state.style.color) : null;
+    try {
+      plugin.render(ctx, state, viewport, selected);
+    } finally {
+      unglow?.();
+    }
+  });
+}
+
+/** `draw` clipped to `viewport`'s plot, in a save/restore of its own, with the plot told to the tools. */
+function inPlot(ctx: CanvasRenderingContext2D, viewport: ViewportState, draw: () => void): void {
   const plot = viewport.chartRect;
   ctx.save();
   ctx.beginPath();
   ctx.rect(plot.x, plot.y, plot.width, plot.height);
   ctx.clip();
   setDrawingPlot(plot);
-  const unglow = hovered ? glowLines(ctx, state.style.color) : null;
   try {
-    plugin.render(ctx, state, viewport, selected);
+    draw();
   } finally {
-    unglow?.();
     setDrawingPlot(null);
     ctx.restore();
   }

@@ -25,6 +25,12 @@ export class BarCountdown {
     return this.remaining(data) > 0;
   }
 
+  /** The text at its widest, a whole bar left, in zeros: what the axis keeps room for. Null with no countdown. */
+  widestText(): string | null {
+    if (!this.visible || !(this.timeframeMs > 0)) return null;
+    return this.formatRemaining(this.timeframeMs).replace(/\d/g, '0');
+  }
+
   render(ctx: CanvasRenderingContext2D, _viewport: ViewportState, theme: Theme, data: DataSeries, tag: LastPriceTag | null = null): void {
     const remainingMs = this.remaining(data);
     if (tag === null || remainingMs <= 0) return;
@@ -55,6 +61,7 @@ export class BarCountdown {
     if (hours > 0) {
       return `${hours}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
     }
-    return `${mins}:${String(secs).padStart(2, '0')}`;
+    // Two digits of minutes always: the text keeps its width as it counts down past ten minutes.
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   }
 }

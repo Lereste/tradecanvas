@@ -4,10 +4,11 @@ import { crosshairLooks } from './crosshairLooks.js';
 import { crispX, crispY } from '../charts/pixelGrid.js';
 import { panelPrecision, priceScaleText, roundStep } from '../axis/PriceAxis.js';
 import { AXIS_TAG_TEXT_INSET, fillTag } from '../ui/shapes.js';
+import { axisFigureFont } from '../ui/chartType.js';
 import { axisTimes } from '../charts/transforms/axisTimes.js';
-import { xToBarIndex, yToPrice, barIndexToX, barIndexToTime, priceToY, timeToX } from '../viewport/ScaleMapping.js';
+import { xToBarIndex, yToPrice, barIndexToX, barIndexToTime, barTimeStepMs, priceToY, timeToX } from '../viewport/ScaleMapping.js';
 import { onGrid, type PriceRounding } from '../viewport/priceGrid.js';
-import { readableText } from '../finance/colorScale.js';
+import { tagColors } from '../ui/tagColors.js';
 import type { AxisSpan } from '../drawings/axisSpan.js';
 import { writtenDate } from '../axis/writtenDate.js';
 
@@ -25,6 +26,14 @@ interface SpanTint {
 export type CrosshairCallback = (barIndex: number | null, point: Point | null) => void;
 
 export type CrosshairMode = 'normal' | 'magnet' | 'hidden';
+
+/** How a drawing's span is drawn on an axis: its tags' font, fill and ink, and the tint between them. */
+interface SpanLook {
+  font: string;
+  tint: string;
+  bg: string;
+  fg: string;
+}
 
 export class CrosshairHandler {
   private position: Point | null = null;
@@ -67,8 +76,8 @@ export class CrosshairHandler {
   private magnetMode = true;
   private mode: CrosshairMode = 'magnet';
   private cursor: CrosshairCursor = 'cross';
-  /** Whether a line is being dragged to a price just now: asked at each frame. */
-  private priceHeld: () => boolean = () => false;
+  /** Whether another price has the place of the pointer's just now (`setPriceHeld`): asked at each frame, with where the pointer is. */
+  private priceHeld: (at: Point) => boolean = () => false;
   /** How the price written on the axis is put on the market's grid; null writes the pointer's own. */
   private priceRound: PriceRounding | null = null;
   /** The last price, read at each frame: what the price on the axis is counted from. Null with none. */
@@ -182,9 +191,10 @@ export class CrosshairHandler {
    * price on the axis: a line dragged to a price (an order's, a stop's)
    * writes that price itself, a few pixels from where the pointer is, and two
    * lines and two prices that near read as one mistake. The vertical line and
-   * the time stay.
+   * the time stay. So too over an order's tag: the line would strike through
+   * its words. `held` is given where the pointer is.
    */
-  setPriceHeld(held: () => boolean): void {
+  setPriceHeld(held: (at: Point) => boolean): void {
     this.priceHeld = held;
   }
 
@@ -300,7 +310,7 @@ export class CrosshairHandler {
     drawVerticalLine(ctx, x, chartRect, looks.vertical);
 
     const h = looks.horizontal;
-    if (h.visible && !this.priceHeld()) {
+    if (h.visible && !this.priceHeld(this.position ?? { x, y })) {
       ctx.setLineDash(lineDash(h.style, CROSSHAIR_DASH, h.width));
       ctx.strokeStyle = h.color;
       // On the same device-pixel row a drawing line this wide at this y takes.
@@ -349,10 +359,10 @@ export class CrosshairHandler {
       x = barIndexToX(slot, viewport);
     }
 
-    const font = `600 ${theme.font.sizeSmall}px ${theme.font.family}`;
+    const font = axisFigureFont(theme.font.sizeSmall, theme.font.family);
 
     // ── Price pill (right axis) ──
-    if (!this.priceHeld()) this.drawPricePill(ctx, viewport, theme, y, font, priceRows);
+    if (!this.priceHeld(this.position ?? { x, y })) this.drawPricePill(ctx, viewport, theme, y, font, priceRows);
 
     // ── Time pill (bottom axis) ──
     this.drawTimePill(ctx, viewport, theme, data, slot, x, timeAxisY, timeColumns);
@@ -377,15 +387,18 @@ export class CrosshairHandler {
     data: DataSeries,
     timeAxisY?: number,
     timeColumns: readonly TimeColumn[] = [],
+    priceRows: readonly number[] = [],
   ): void {
-    const font = `600 ${theme.font.sizeSmall}px ${theme.font.family}`;
+    const font = axisFigureFont(theme.font.sizeSmall, theme.font.family);
     const tint = withAlpha(span.color, SPAN_TINT_ALPHA);
-    const fg = readableText(span.color);
-    if (span.prices.length > 0) this.renderPriceSpan(ctx, span, theme, font, tint, fg, main);
-    if (span.times.length > 0) this.renderTimeSpan(ctx, span, main, theme, data, { font, tint, fg }, timeAxisY, timeColumns);
+    // As the drawing's own tags are on the plot.
+    const { fill: bg, ink: fg } = tagColors(span.color);
+    if (span.prices.length > 0) this.renderPriceSpan(ctx, span, theme, { font, tint, bg, fg }, main, priceRows);
+    if (span.times.length > 0) this.renderTimeSpan(ctx, span, main, theme, data, { font, tint, bg, fg }, timeAxisY, timeColumns);
   }
 
-  private renderPriceSpan(ctx: CanvasRenderingContext2D, span: AxisSpan, theme: Theme, font: string, tint: string, fg: string, main: ViewportState): void {
+  private renderPriceSpan(ctx: CanvasRenderingContext2D, span: AxisSpan, theme: Theme, look: SpanLook, main: ViewportState, priceRows: readonly number[]): void {
+    const { font, tint, bg, fg } = look;
     const vp = span.viewport;
     const plot = vp.chartRect;
     const axisX = plot.x + plot.width;
@@ -407,16 +420,18 @@ export class CrosshairHandler {
     span.prices.forEach((price, i) => {
       const y = ys[i];
       if (y < plot.y || y > plot.y + plot.height) return;
-      drawAxisPill(ctx, { text: priceScaleText(price, vp, precision, this.locale), anchorX: axisX, anchorY: y, orientation: 'right', axisWidth, bg: span.color, fg, theme, font });
+      // A figure of the scale half under the tag goes, as under the crosshair's.
+      if (vp === main) clearCoveredRows(ctx, priceRows, y, axisX, axisWidth, theme, this.spanTints);
+      drawAxisPill(ctx, { text: priceScaleText(price, vp, precision, this.locale), anchorX: axisX, anchorY: y, orientation: 'right', axisWidth, bg, fg, theme, font });
     });
     ctx.restore();
   }
 
   private renderTimeSpan(
     ctx: CanvasRenderingContext2D, span: AxisSpan, main: ViewportState, theme: Theme, data: DataSeries,
-    look: { font: string; tint: string; fg: string }, timeAxisY?: number, timeColumns: readonly TimeColumn[] = [],
+    look: SpanLook, timeAxisY?: number, timeColumns: readonly TimeColumn[] = [],
   ): void {
-    const { font, tint, fg } = look;
+    const { font, tint, bg, fg } = look;
     const plot = main.chartRect;
     const axisY = timeAxisY ?? plot.y + plot.height;
     const xs = span.times.map((time) => timeToX(time, main));
@@ -437,7 +452,7 @@ export class CrosshairHandler {
       // The labels the tag would half cover go, as under the crosshair's: part of a "15" showed beside it.
       const half = Math.ceil(ctx.measureText(text).width) / 2 + PILL_PAD_X;
       clearCoveredColumns(ctx, timeColumns, x - half, x + half, axisY, theme, this.spanTints);
-      drawAxisPill(ctx, { text, anchorX: x, anchorY: axisY, orientation: 'bottom', bg: span.color, fg, theme, font });
+      drawAxisPill(ctx, { text, anchorX: x, anchorY: axisY, orientation: 'bottom', bg, fg, theme, font });
     });
     ctx.restore();
   }
@@ -478,7 +493,10 @@ export class CrosshairHandler {
   private timeText(time: number, times: ReturnType<typeof axisTimes>): string {
     return this.timeFormatter
       ? this.timeFormatter(time * barTimeUnit(times), { kind: 'crosshair', timeZone: this.tz })
-      : formatBarTime(time * barTimeUnit(times), this.tz, barsAreDaily(times), this.exchangeZone, this.locale);
+      : formatBarTime(time * barTimeUnit(times), this.tz, barsAreDaily(times), this.exchangeZone, this.locale, {
+        seconds: barsWithinMinute(times),
+        newestMs: times.length > 0 ? times[times.length - 1].time * barTimeUnit(times) : undefined,
+      });
   }
 
   private drawPricePill(ctx: CanvasRenderingContext2D, viewport: ViewportState, theme: Theme, y: number, font: string, priceRows: readonly number[]): void {
@@ -496,7 +514,6 @@ export class CrosshairHandler {
     drawAxisPill(ctx, {
       text: priceText,
       below: change ?? undefined,
-      belowFont: `500 ${theme.font.sizeSmall}px ${theme.font.family}`,
       anchorX: priceAxisX,
       anchorY: at,
       orientation: 'right',
@@ -525,7 +542,7 @@ export class CrosshairHandler {
     // Past either end of the data the time is extrapolated.
     const time = barIndexToTime(slot, times);
     const timeText = this.timeText(time, times);
-    const font = `600 ${theme.font.sizeSmall}px ${theme.font.family}`;
+    const font = axisFigureFont(theme.font.sizeSmall, theme.font.family);
     const axisY = timeAxisY ?? (viewport.chartRect.y + viewport.chartRect.height);
     ctx.font = font;
     const half = Math.ceil(ctx.measureText(timeText).width) / 2 + PILL_PAD_X;
@@ -599,7 +616,6 @@ interface AxisPillOptions {
   axisWidth?: number;
   /** A second line under the text, on the price axis: the tag is then two lines tall. */
   below?: string;
-  belowFont?: string;
   bg: string;
   fg: string;
   font: string;
@@ -710,7 +726,6 @@ function drawAxisPill(ctx: CanvasRenderingContext2D, opts: AxisPillOptions): voi
       ctx.clip();
       const line = (opts.theme.font.sizeSmall + TWO_LINE_GAP) / 2;
       ctx.fillText(opts.text, x + AXIS_TAG_TEXT_INSET, opts.anchorY - line);
-      if (opts.belowFont) ctx.font = opts.belowFont;
       ctx.fillText(opts.below, x + AXIS_TAG_TEXT_INSET, opts.anchorY + line);
     }
   } else {
@@ -730,8 +745,30 @@ function drawAxisPill(ctx: CanvasRenderingContext2D, opts: AxisPillOptions): voi
   ctx.restore();
 }
 
+const MINUTE_MS = 60_000;
+
+/**
+ * Whether bars are less than a minute apart: two of them can then share a minute, and only their
+ * seconds tell them apart. By the newest bars' step, as the card beside the crosshair tells it,
+ * so the two write one time. A bar alone has no step and no seconds.
+ */
+function barsWithinMinute(times: Parameters<typeof barTimeStepMs>[0]): boolean {
+  const step = barTimeStepMs(times);
+  return step > 0 && step < MINUTE_MS;
+}
+
+/** What a bar's time says beyond its date and its hour and minute. */
+interface BarTimeDetail {
+  /** Write the seconds: the bars are less than a minute apart. */
+  seconds?: boolean;
+  /** The newest bar's time, ms: a bar of another year than it says its year. */
+  newestMs?: number;
+}
+
+const pad2 = (n: number): string => (n < 10 ? `0${n}` : `${n}`);
+
 /** `ms` is in milliseconds: the caller knows its series' unit. */
-function formatBarTime(ms: number, tz: TimeZoneSetting, daily?: boolean, exchangeZone?: string | null, locale = 'en-US'): string {
+function formatBarTime(ms: number, tz: TimeZoneSetting, daily?: boolean, exchangeZone?: string | null, locale = 'en-US', detail: BarTimeDetail = {}): string {
   // Same rule as TimeAxis's own label: a daily-or-larger bar has no time-of-day to show, so the
   // year takes that space instead: a day and a month alone are ambiguous once bars span years apart.
   // Its date is the one it stands for, in any zone shown.
@@ -742,5 +779,9 @@ function formatBarTime(ms: number, tz: TimeZoneSetting, daily?: boolean, exchang
   const parts = timeParts(ms, tz);
   const { year, month: m, day, hours: h, minutes: mm } = parts;
   if (daily === undefined && isDateOnly(parts)) return writtenDate(locale, year, m, day, true);
-  return `${writtenDate(locale, year, m, day, false)} ${h < 10 ? '0' + h : h}:${mm < 10 ? '0' + mm : mm}`;
+  // The year goes unsaid for the bars of the newest bar's year, the chart's present; an older bar says its own.
+  const otherYear = detail.newestMs !== undefined && timeParts(detail.newestMs, tz).year !== year;
+  // Timezone offsets are whole minutes: the seconds are the same everywhere.
+  const seconds = detail.seconds ? `:${pad2(new Date(ms).getUTCSeconds())}` : '';
+  return `${writtenDate(locale, year, m, day, otherYear)} ${pad2(h)}:${pad2(mm)}${seconds}`;
 }

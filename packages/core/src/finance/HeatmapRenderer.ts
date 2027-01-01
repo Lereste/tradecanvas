@@ -2,8 +2,11 @@ import type { HeatmapCell, HeatmapOptions, Theme } from '@tradecanvas/commons';
 import { lerpColor } from '@tradecanvas/commons';
 import type { GroupRect, LayoutRect } from './HeatmapLayout.js';
 import type { CellImage } from './ImageStore.js';
+import { drawLogo } from '../ui/drawLogo.js';
 import { drawTooltip, fitText, type TooltipLine } from './chartKit.js';
+import { drawEmptyText } from './emptyText.js';
 import { readableText, resolveColorScale } from './colorScale.js';
+import { CORNER } from './marks.js';
 
 function defaultValueFormat(value: number): string {
   // A cell with no number shows its label alone.
@@ -87,6 +90,10 @@ export interface HeatmapHitResult {
 /** The least a cell is across and down for its name and its value to be written in it. */
 const TEXT_MIN_WIDTH = 40;
 const TEXT_MIN_HEIGHT = 30;
+/** The smallest size anything on a chart is written in, px, and how wide a capital letter is of its size. */
+const SMALLEST_TEXT = 10;
+const WIDE_LETTER = 0.72;
+const LAST_LATIN = '\u024f';
 /** A hair between a cell's name and the line it meets its value on, and the same under it. */
 const LINE_GAP = 1;
 /** A logo is a third of its cell's shorter side, forty at the most; one under fourteen is left out. */
@@ -98,8 +105,6 @@ const LOGO_GAP = 4;
 const CELL_PAD = 4;
 /** How round a logo's plate is, as a share of its side. */
 const LOGO_CORNER = 0.22;
-/** The plate under a logo: white, as the page most logos are drawn for, whatever the cell's colour. */
-const LOGO_PLATE = '#FFFFFF';
 
 /** A line a cell writes, and the size it is written in. */
 interface CellLine {
@@ -113,6 +118,18 @@ interface CellText {
   value: CellLine | null;
 }
 
+/**
+ * The name alone, for a cell too small for its value too: at the smallest
+ * size that is read, or not at all.
+ */
+function nameAlone(cell: HeatmapCell, rw: number, rh: number, showLabels: boolean, formatLabel: (c: HeatmapCell) => string): CellText | null {
+  if (!showLabels || rh < SMALLEST_TEXT + 2 * CELL_PAD) return null;
+  const text = formatLabel(cell);
+  // A letter past the Latin ones may be as wide as it is tall.
+  const letters = [...text].reduce((sum, letter) => sum + (letter > LAST_LATIN ? 1 : WIDE_LETTER), 0);
+  return letters * SMALLEST_TEXT <= rw - 2 * CELL_PAD ? { label: { text, size: SMALLEST_TEXT }, value: null } : null;
+}
+
 /** What a cell of a size writes; null for one too small to write in, and for one that writes nothing. */
 function cellText(
   cell: HeatmapCell,
@@ -124,7 +141,8 @@ function cellText(
   formatLabel: (c: HeatmapCell) => string,
   formatValue: (v: number) => string,
 ): CellText | null {
-  if (rw < TEXT_MIN_WIDTH || rh < TEXT_MIN_HEIGHT || (!showLabels && !showValues)) return null;
+  if (!showLabels && !showValues) return null;
+  if (rw < TEXT_MIN_WIDTH || rh < TEXT_MIN_HEIGHT) return nameAlone(cell, rw, rh, showLabels, formatLabel);
   let label: CellLine | null = null;
   let value: CellLine | null = null;
   if (showLabels) {
@@ -160,15 +178,11 @@ function drawCellText(
   ink: string,
 ): void {
   ctx.save();
-  // A shadow lifts white off a strong cell; the dark ink on a pale one needs none.
-  const white = ink === WHITE_INK;
-  ctx.shadowColor = white ? 'rgba(0,0,0,0.6)' : 'transparent';
-  ctx.shadowBlur = white ? 2 : 0;
   ctx.fillStyle = ink;
   ctx.textAlign = 'center';
 
   if (text.label) {
-    ctx.font = 'bold ' + text.label.size + 'px ' + theme.font.family;
+    ctx.font = '600 ' + text.label.size + 'px ' + theme.font.family;
     ctx.textBaseline = text.value ? 'bottom' : 'middle';
     ctx.fillText(text.label.text, cx, text.value ? ty - LINE_GAP : ty, rw - 8);
   }
@@ -198,26 +212,12 @@ function logoSide(rw: number, rh: number, textH: number): number {
   return side >= LOGO_LEAST ? side : 0;
 }
 
-/** A logo on its plate, a square with round corners: the picture whole inside it, whatever its shape. */
-function drawLogo(ctx: CanvasRenderingContext2D, image: CellImage, x: number, y: number, side: number): void {
-  ctx.save();
-  roundRect(ctx, x, y, side, side, side * LOGO_CORNER);
-  ctx.fillStyle = LOGO_PLATE;
-  ctx.fill();
-  ctx.clip();
-  const scale = Math.min(side / image.width, side / image.height);
-  const width = image.width * scale;
-  const height = image.height * scale;
-  ctx.drawImage(image.source, x + (side - width) / 2, y + (side - height) / 2, width, height);
-  ctx.restore();
-}
-
 /** A cell's name, its value, and whatever else it carries, as the tooltip's lines. */
 function tooltipLines(cell: HeatmapCell, color: string | undefined, formatLabel: (c: HeatmapCell) => string, formatValue: (v: number) => string): TooltipLine[] {
   const lines: TooltipLine[] = [{ text: formatLabel(cell), bold: true }];
   const value = formatValue(cell.value);
   if (value !== '') lines.push({ text: value, color });
-  for (const [key, val] of Object.entries(cell.meta ?? {})) lines.push({ text: key + ': ' + String(val) });
+  for (const [key, val] of Object.entries(cell.meta ?? {})) lines.push({ label: key, text: String(val) });
   return lines;
 }
 
@@ -237,6 +237,7 @@ export function renderHeatmap(
   if (width <= 0 || height <= 0) return null;
   ctx.fillStyle = theme.background;
   ctx.fillRect(0, 0, width, height);
+  if (cells.length === 0) drawEmptyText(ctx, width, height, options, theme);
   if (cells.length === 0 || layoutRects.length === 0) return null;
 
   // The theme's own colours for a fall and a rise, and a faint surface of it
@@ -245,7 +246,7 @@ export function renderHeatmap(
   const given = options.colorScale;
   const themed = resolveColorScale([], theme, given);
   const colorScale = { negative: themed.negative, zero: themed.zero, positive: themed.positive, min: given?.min, max: given?.max };
-  const cellRadius = options.cellRadius ?? 4;
+  const cellRadius = options.cellRadius ?? CORNER;
   const showLabels = options.showLabels !== false;
   const showValues = options.showValues !== false;
   const showLogos = options.showLogos !== false;
@@ -305,7 +306,7 @@ export function renderHeatmap(
     if (image) {
       // The logo and the text under it, together in the middle of the cell.
       const top = Math.round(cy - (side + (besideH > 0 ? LOGO_GAP + besideH : 0)) / 2);
-      drawLogo(ctx, image, Math.round(cx - side / 2), top, side);
+      drawLogo(ctx, image, Math.round(cx - side / 2), top, side, side * LOGO_CORNER);
       const ty = top + side + LOGO_GAP + (beside?.label && beside.value ? beside.label.size + LINE_GAP : besideH / 2);
       if (beside) drawCellText(ctx, beside, cx, ty, rw, theme, ink);
     } else if (text) {

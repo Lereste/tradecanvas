@@ -4,6 +4,8 @@ import { PRICE_AXIS_WIDTH, autoPricePrecision, formatPrice, lineDash } from '@tr
 import { AXIS_TAG_TEXT_INSET, fillTag } from '../ui/shapes.js';
 import { hLine } from '../charts/pixelGrid.js';
 import { labelTextColor, tagFill } from '../ui/axisValueLabels.js';
+import { sideTagColors, type TagColors } from '../ui/tagColors.js';
+import { axisFigureFont, axisTagSize } from '../ui/chartType.js';
 import { priceScaleText } from '../axis/PriceAxis.js';
 
 /** Where the last-price tag went on the axis, and its colours: the countdown hangs under it. */
@@ -62,6 +64,8 @@ export function limitIndexAt(price: number, limits?: readonly { price: number }[
 export class CurrentPriceLine {
   private price: number | null = null;
   private previousClose: number | null = null;
+  /** The price is no bar's close (`setPriceOffBars`): its colour is its own, not the newest bar's. */
+  private offBars = false;
   private visible = true;
   private flashUntil = 0;
   /** Fixed decimals for the tag; `null` follows the price axis. */
@@ -74,7 +78,8 @@ export class CurrentPriceLine {
   }
 
   /**
-   * The price shown, and the close its tag is measured from: rising or level
+   * The price shown, and the close its tag is measured from where it is not
+   * told how the newest bar is drawn (see `renderLine`): rising or level
    * against it is up. Without one, it is measured from the price shown
    * before, and the same price again keeps what it was measured from:
    * measured from itself, a fall would show as a rise (a reconnect, a feed's
@@ -84,9 +89,21 @@ export class CurrentPriceLine {
     if (this.price !== null && price !== this.price) {
       this.flashUntil = Date.now() + 300;
     }
+    this.offBars = false;
     if (previousClose !== undefined) this.previousClose = previousClose;
     else if (price !== this.price) this.previousClose = this.price ?? price;
     this.price = price;
+  }
+
+  /**
+   * A price no bar shown closed at: a trade in hours that are hidden, a
+   * host's own price away from its bars. It is up or down from the price
+   * before, whatever the newest bar did, until a bar's close comes
+   * (`setPrice`).
+   */
+  setPriceOffBars(price: number): void {
+    this.setPrice(price);
+    this.offBars = true;
   }
 
   setVisible(v: boolean): void {
@@ -110,14 +127,29 @@ export class CurrentPriceLine {
     return this.tag;
   }
 
-  /** The line and its axis tag together. */
-  render(ctx: CanvasRenderingContext2D, viewport: ViewportState, theme: Theme, limits?: readonly LimitLine[]): void {
-    this.renderLine(ctx, viewport, theme, limits);
-    this.renderTag(ctx, viewport, theme, limits);
+  /** The line and its axis tag together; `rises` as `renderLine` takes it. */
+  render(ctx: CanvasRenderingContext2D, viewport: ViewportState, theme: Theme, limits?: readonly LimitLine[], rises?: boolean): void {
+    this.renderLine(ctx, viewport, theme, limits, rises);
+    this.renderTag(ctx, viewport, theme, limits, rises);
+  }
+
+  /**
+   * Whether the price shows as risen. Told how the series draws its newest
+   * bar (`rises`), it is as that bar is, so the tag and the bar beside it
+   * are one colour: measured from the close before, a candle that
+   * opened on a gap and sold off had a green tag beside it, and a chart's
+   * first bars, with no close before, always a green one. The bar as drawn,
+   * so on Heikin Ashi or Renko it is the colour of the bar beside it. Not
+   * told (a line, an area, no bars), or at a price no bar closed at
+   * (`setPriceOffBars`), it is measured from the close before.
+   */
+  private risen(rises: boolean | undefined): boolean {
+    if (rises !== undefined && !this.offBars) return rises;
+    return this.previousClose !== null && this.price !== null ? this.price >= this.previousClose : true;
   }
 
   /** Where the line is drawn and in what colour; null when it isn't drawn. */
-  private placed(viewport: ViewportState, theme: Theme, limits?: readonly LimitLine[]): { y: number; color: string; atLimit: boolean } | null {
+  private placed(viewport: ViewportState, theme: Theme, limits?: readonly LimitLine[], rises?: boolean): { y: number; color: string; atLimit: boolean } | null {
     const look = theme.style?.lastPrice;
     if (!this.visible || this.price === null || look?.visible === false) return null;
     const y = priceToY(this.price, viewport);
@@ -126,16 +158,18 @@ export class CurrentPriceLine {
     // At a day's limit, where the style says so, the limit's colour: a board's way of saying the price can go no further.
     const atLimit = look?.limitColors ? limitColorAt(this.price, limits) : null;
     if (atLimit !== null) return { y, color: atLimit, atLimit: true };
-    const isUp = this.previousClose !== null ? this.price >= this.previousClose : true;
+    const isUp = this.risen(rises);
     return { y, color: isUp ? (look?.up ?? theme.candleUp ?? '#1fa874') : (look?.down ?? theme.candleDown ?? '#e8505b'), atLimit: false };
   }
 
   /**
    * The line across the plot. Drawn under the chart's objects, so the labels of
-   * orders and positions near the last price stay readable over it.
+   * orders and positions near the last price stay readable over it. `rises`
+   * is how the series draws its newest bar (`ChartRendererInterface.rises`):
+   * given, the line and the tag are in that bar's colour.
    */
-  renderLine(ctx: CanvasRenderingContext2D, viewport: ViewportState, theme: Theme, limits?: readonly LimitLine[]): void {
-    const at = this.placed(viewport, theme, limits);
+  renderLine(ctx: CanvasRenderingContext2D, viewport: ViewportState, theme: Theme, limits?: readonly LimitLine[], rises?: boolean): void {
+    const at = this.placed(viewport, theme, limits, rises);
     if (!at) return;
     const { y, color } = at;
     const { chartRect } = viewport;
@@ -155,32 +189,39 @@ export class CurrentPriceLine {
     ctx.globalAlpha = 1;
   }
 
+  /** What the tag says on `viewport`'s scale, for the axis to be as wide as it; null without a price. */
+  tagText(viewport: ViewportState): string | null {
+    return this.price === null ? null : this.priceText(this.price, viewport);
+  }
+
+  private priceText(price: number, viewport: ViewportState): string {
+    // On a percent or indexed scale it reads as the scale does, as the overlays' tags do.
+    const relative = (viewport.scaleMode === 'percentage' || viewport.scaleMode === 'indexedTo100') && viewport.scaleBaseline;
+    if (relative) return priceScaleText(price, viewport, RELATIVE_DECIMALS, this.locale);
+    if (viewport.formatPrice) return viewport.formatPrice(price);
+    return formatPrice(price, this.pricePrecision ?? autoPricePrecision(viewport.priceRange.min, viewport.priceRange.max), this.locale);
+  }
+
   /** The price's tag on the axis, over the axis and its other tags. */
-  renderTag(ctx: CanvasRenderingContext2D, viewport: ViewportState, theme: Theme, limits?: readonly LimitLine[]): void {
+  renderTag(ctx: CanvasRenderingContext2D, viewport: ViewportState, theme: Theme, limits?: readonly LimitLine[], rises?: boolean): void {
     this.tag = null;
-    const at = this.placed(viewport, theme, limits);
+    const at = this.placed(viewport, theme, limits, rises);
     if (!at || this.price === null) return;
     const { y, color } = at;
     const { chartRect } = viewport;
 
     // Price badge on axis
     const axisX = chartRect.x + chartRect.width + 1;
-    const precision = this.pricePrecision ?? autoPricePrecision(viewport.priceRange.min, viewport.priceRange.max);
-    // On a percent or indexed scale it reads as the scale does, as the overlays' tags do.
-    const relative = (viewport.scaleMode === 'percentage' || viewport.scaleMode === 'indexedTo100') && viewport.scaleBaseline;
-    const text = relative ? priceScaleText(this.price, viewport, RELATIVE_DECIMALS, this.locale)
-      : viewport.formatPrice ? viewport.formatPrice(this.price) : formatPrice(this.price, precision, this.locale);
+    const text = this.priceText(this.price, viewport);
     // The size the axis's width is measured with (`requiredPriceAxisWidth`).
-    ctx.font = `bold ${Math.max(theme.font.sizeSmall, 11)}px ${theme.font.family}`;
+    ctx.font = axisFigureFont(axisTagSize(theme.font.sizeSmall), theme.font.family);
     // The axis's width, as every tag on it is: an order's, an alert's and this one line up edge to edge.
     const badgeWidth = (viewport.priceAxisWidth ?? PRICE_AXIS_WIDTH) - 2;
 
     // The tag in a colour of its own where the look sets one (the line keeps the day's); its text the same way.
     const look = theme.style?.lastPrice;
-    // The day's colour, a shade deeper where its ink would not read on it; a look's own colour is the look's to choose.
     // At a limit the limit's colour is the tag's, over a look's own: the key is there to say the price is at it.
-    const fill = at.atLimit ? tagFill(color) : look?.labelBackground ?? tagFill(color);
-    const textColor = at.atLimit ? labelTextColor(fill) : look?.labelText ?? labelTextColor(fill);
+    const { fill, ink: textColor } = at.atLimit ? inkedTag(color) : dayTag(color, look?.labelBackground ?? null, look?.labelText ?? null);
     ctx.fillStyle = fill;
     fillTag(ctx, axisX, y - TAG_HEIGHT / 2, badgeWidth, TAG_HEIGHT, theme);
     this.tag = { x: axisX, y: y - TAG_HEIGHT / 2, width: badgeWidth, height: TAG_HEIGHT, color: fill, textColor };
@@ -190,4 +231,20 @@ export class CurrentPriceLine {
     ctx.textAlign = 'left';
     ctx.fillText(text, axisX + AXIS_TAG_TEXT_INSET, y);
   }
+}
+
+/** A tag in `color` with the ink that reads on it best, dark or light. */
+function inkedTag(color: string): TagColors {
+  const fill = tagFill(color);
+  return { fill, ink: labelTextColor(fill) };
+}
+
+/**
+ * The last price's tag in its bar's colour: white, on a shade of it deep enough to read. A look's own
+ * colours are the look's to choose: beside one of them the other is as it reads best with it.
+ */
+function dayTag(color: string, background: string | null, text: string | null): TagColors {
+  if (background !== null) return { fill: background, ink: text ?? labelTextColor(background) };
+  if (text !== null) return { fill: tagFill(color), ink: text };
+  return sideTagColors(color);
 }

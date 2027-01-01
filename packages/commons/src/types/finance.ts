@@ -21,6 +21,23 @@ export interface BaseFinanceChartOptions {
   locale?: string;
   /** What the chart shows, for screen readers; every chart describes itself (in English) without one. */
   ariaLabel?: string;
+  /**
+   * What is written in the middle of the chart while it has nothing to show
+   * ("No trades yet"), in place of its axes: in your words, on one line, cut
+   * where it is too long. Nothing is written when left out. A gauge with no
+   * value shows its own dash instead.
+   */
+  emptyText?: string;
+  /**
+   * Bring the chart in over half a second as it is first drawn (default
+   * `false`): bars and boxes grow, a donut and a sunburst turn open, a radar
+   * spreads from its centre, a line opens from left to right, a heatmap, a
+   * matrix and a 3D chart fade in. Once in a chart's life, when it is on
+   * screen and has something to show: not on new data. A reader who asked
+   * the system for less motion sees it at once, and so does a picture
+   * (`renderFinanceChart`, `screenshot`). Read when the chart is made.
+   */
+  entrance?: boolean;
 }
 
 export interface SparklineOptions extends BaseFinanceChartOptions {
@@ -81,8 +98,32 @@ export interface EquityBand {
   label?: string;
 }
 
+/** A moment on an equity curve, a line up the plot at its time: a rebalance, a deposit, a change of rules. */
+export interface EquityMark {
+  /** When it was, as the curve's points give their times. One outside the curve's own stretch is not drawn. */
+  time: number;
+  /** Its name, written at the top of the plot beside the line, and in the readout as the pointer comes to it. Left out of the plot where another name is in the way. */
+  label?: string;
+  /** The line's and the name's colour; the theme's secondary text colour when left out. */
+  color?: string;
+}
+
+/** A tinted stretch of an equity curve's time, the plot's whole height, drawn under the curve: a drawdown, a regime, an out-of-sample year. */
+export interface EquitySpan {
+  /** One edge's time; `from` and `to` may come either way round. */
+  from: number;
+  /** The other edge's time; the curve's end when left out or `null`, as a drawdown not yet made good has it. */
+  to?: number | null;
+  /** The tint, used as given, so give one with transparency; the theme's secondary text colour, faint, when left out. */
+  color?: string;
+  /** Its name, written at its top left corner when the stretch is wide enough for it. */
+  label?: string;
+}
+
 export interface EquityCurveOptions extends BaseFinanceChartOptions {
   data: EquityPoint[];
+  /** The curve's name, beside the benchmark's over the plot and in the readout; none when left out. */
+  label?: string;
   drawdown?: boolean;
   drawdownColor?: string;
   lineColor?: string;
@@ -94,12 +135,20 @@ export interface EquityCurveOptions extends BaseFinanceChartOptions {
   timeFormat?: (ts: number) => string;
   valueFormat?: (val: number) => string;
   fillArea?: boolean;
+  /** The value `fillArea` fills to: `0` for a drawdown, which hangs from it. Default: the bottom of the plot. */
+  fillBase?: number;
   /** Lines across the plot at fixed values (a break's level, a range's middle), with their values at the axis. */
   levels?: EquityLevel[];
   /** Tinted stretches of values under the curve (a range's upper and lower half). */
   bands?: EquityBand[];
   /** Whether the value scale widens to show every level and band: on unless `false`. Off, the scale is the curve's: a level outside it is left out, and a band is drawn only where it overlaps it. */
   fitLevels?: boolean;
+  /** Lines up the plot at moments (rebalances, deposits), with their names at the top. */
+  marks?: EquityMark[];
+  /** Tinted stretches of time under the curve (a drawdown picked out, an out-of-sample year). */
+  spans?: EquitySpan[];
+  /** Called with the point nearest a click: anywhere up and down its place across the plot, as the pointer's readout picks it. */
+  onPointClick?: (point: EquityPoint) => void;
 }
 
 export interface HeatmapCell {
@@ -190,7 +239,7 @@ export interface GaugeOptions extends BaseFinanceChartOptions {
   max?: number;
   /** Coloured bands; the part below the value is drawn bright, the rest dimmed. */
   zones?: GaugeZone[];
-  /** Ring width as a share of the radius. Default `0.14`. */
+  /** Ring width as a share of the radius. Default `0.1`. */
   thickness?: number;
   /** Arc start in degrees, clockwise from 3 o'clock. Default `150` (a 240° sweep open at the bottom). */
   startAngle?: number;
@@ -259,7 +308,7 @@ export interface DonutSlice {
 export interface DonutChartOptions extends BaseFinanceChartOptions {
   /** Slices in order, clockwise from twelve o'clock; values of 0 or less are left out. */
   data: DonutSlice[];
-  /** The hole as a share of the radius: `0.6` (default), `0` for a pie. */
+  /** The hole as a share of the radius: `0.66` (default), `0` for a pie. */
   innerRadius?: number;
   /** Text in the hole: a caption and a figure (`'Total'`, `'1.2B'`). */
   centerLabel?: string;
@@ -296,7 +345,7 @@ export interface ScatterChartOptions extends BaseFinanceChartOptions {
   yLabel?: string;
   xFormat?: (value: number) => string;
   yFormat?: (value: number) => string;
-  /** The largest bubble's radius, px. Default `24`. */
+  /** The largest bubble's radius, px. Default `16`. */
   maxRadius?: number;
   /** Print each point's label beside it. */
   showLabels?: boolean;

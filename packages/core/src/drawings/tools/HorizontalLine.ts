@@ -1,7 +1,7 @@
-import type { DrawingState, Point, ViewportState } from '@tradecanvas/commons';
+import type { DrawingState, Point, ScreenArea, ViewportState } from '@tradecanvas/commons';
 import { DrawingBase } from '../DrawingBase.js';
 import { priceToY } from '../../viewport/ScaleMapping.js';
-import { formatDrawingPrice, fillLevelLabel } from './labels.js';
+import { areLevelPricesOnAxis, formatDrawingPrice, fillLevelLabel } from './labels.js';
 import { readableText } from '../drawingLook.js';
 import { drawLineText, TextHitCache } from './lineText.js';
 import { SHOW_PRICE_OPTION } from './options.js';
@@ -11,6 +11,12 @@ export class HorizontalLineTool extends DrawingBase {
 
   priceAt(state: DrawingState): number[] | null {
     return state.anchors.length < 1 ? null : [state.anchors[0].price];
+  }
+
+  /** Its price, right across the plot. */
+  override area(state: DrawingState, viewport: ViewportState): ScreenArea | null {
+    const area = this.areaBy(this.anchorPixels(state, viewport), state, true);
+    return area && { ...area, left: -Infinity, right: Infinity };
   }
 
   render(ctx: CanvasRenderingContext2D, state: DrawingState, viewport: ViewportState, selected: boolean): void {
@@ -25,8 +31,8 @@ export class HorizontalLineTool extends DrawingBase {
 
     // The text first: the price label keeps clear of it.
     this.texts.set(state.id, drawLineText(ctx, state.style, { x: chartRect.x, y }, { x: chartRect.x + chartRect.width, y }));
-    // Price label, at the line's start or, under the legend, its end.
-    if (this.option<boolean>(state, 'showPrice')) {
+    // Price label, at the line's start or, under the legend, its end; none where the price axis has it.
+    if (this.option<boolean>(state, 'showPrice') && !areLevelPricesOnAxis()) {
       ctx.fillStyle = readableText(state.style.color);
       fillLevelLabel(ctx, formatDrawingPrice(state.anchors[0].price, state.anchors[0].price, viewport), chartRect.x, y, chartRect.x + chartRect.width, chartRect.y);
     }

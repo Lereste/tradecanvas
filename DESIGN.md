@@ -125,6 +125,12 @@ components:
     textColor: "{colors.dark.text}"
     typography: "{typography.figure}"
     rounded: "{rounded.all}"
+    height: 28px
+  field-order:
+    backgroundColor: "{colors.dark.ground}"
+    textColor: "{colors.dark.text}"
+    typography: "{typography.figure}"
+    rounded: "{rounded.all}"
     height: 36px
   button-buy:
     backgroundColor: "{colors.dark.buy-fill}"
@@ -220,9 +226,10 @@ none of these, it is taken out.
   table, a field's name, a segment and the bars under the chart. **15 px** is for a dialog's
   title, the symbol and an order's value. **10 px** is left to a character inside a set shape (the letter in a badge:
   `--tcw-font-size-glyph`), and to nothing a trader reads: the smallest type token is 12 too.
-- **Weight 600 means "first" or "picked"**: the last price, a profit, a picked tab or interval,
+- **Weight 600 means "first" or "picked"**: the symbol's name, a profit, a picked tab or interval,
   the button that sends, a title. Everything else is 400. A heading of a column is not strong:
-  its place says what it is.
+  its place says what it is. On the chart a tag's fill does that work, so its figure is plain
+  (see The chart).
 - Figures are in the system's sans, whose digits are one width (`font-variant-numeric: tabular-nums`), set
   right in a column, so a price can be compared with the one above it.
 - Labels are written as sentences: "Time in force", not "TIME IN FORCE" and not "Time In Force".
@@ -235,12 +242,23 @@ The chart is the page; everything above is its frame. On it:
 
 - **An indicator's value is never a block of colour on the price axis.** It is an outlined tag, its
   figure in its line's colour, deepened where it must be to read at 4.5:1. The last price is filled,
-  the countdown under it in its colour. The bid's, the ask's, the high's and the low's tags, and an
-  order's and a position's, are outlined with it: the last price is the one block on the axis.
-- **A price reads on its own tag.** The ink on a filled tag is the dark or the light one by contrast
-  with the fill, never white by habit: dark ink on the candles' green and red in the dark theme.
-  Where neither ink reads at 4.5:1 (the light theme's candles), the tag is a shade deeper than its
-  candle. A coloured figure on a card is taken toward the text the same way.
+  the countdown under it in its colour. The bid's, the ask's, the high's and the low's tags are
+  outlined with it: the last price is the one block on the axis.
+- **An order's price is there when it is asked for.** At rest its line has one tag, on the plot; the
+  price is written on that tag when it is pointed at or tapped, and on the axis, outlined, while the
+  line is dragged. A position with a stop, a target and two orders by it puts nothing on the axis.
+- **A price reads on its own tag.** The last price is white on its candle's colour, a shade deeper
+  where white would not read on it at 4.5:1, in the dark theme and the light one alike. So is every filled tag: a drawing's, an order's
+  stamp (its quantity, TP, SL, STOP), an indicator's value where a look fills it. Only a light colour
+  (an amber, a yellow) keeps dark ink. A coloured figure on a card is taken toward the text the same way.
+- **An order's tag is one shape**: its edge, its hairlines and its stamp are the same shade, its words
+  plain. A loss has a minus as wide as a profit's plus (U+2212), so the two line up.
+- **A drawing's tag is white on its colour, a shade deeper** where white would not read on it at
+  4.5:1 (`tagColors`), on the plot and on the axis; only a light colour (an amber, a yellow) stays
+  as it is under dark ink. Dark ink on a middle blue or red looks muddy.
+- **What is not being looked at is quiet.** A mark at the foot of the plot is a ring and a letter,
+  filled under the pointer. A Long/Short position says its side and R:R at rest, and its quantity,
+  target, stop and result once it is selected or under the pointer.
 - The chart has three sizes of type and no others: the small size (12), and one and two under it
   for a name beside a line and a marker's word. Nothing is under 10 px.
 - A market's own conventions are a switch, never the default: the last price takes a day's limit's
@@ -248,11 +266,62 @@ The chart is the page; everything above is its frame. On it:
 - The chart's figures (axes, tags, the legend's prices) are the chrome's small size, 12 px, in
   the same face with digits of one width. A figure on the chart and one beside it are the same size.
 - **The crosshair's price says how far it is from the last.** Under the price on the axis, the
-  distance in percent, in the same ink at a plainer weight: the question a pointer on a chart asks.
+  distance in percent, in the same ink and weight: the question a pointer on a chart asks.
 - **A card over the chart is a menu.** A bar's values beside the crosshair, and a bar pinned: the
   raised ground, the one corner, the one shadow, nothing seen through, all of it in the small size.
   The change is a figure in its colour, with no pill behind it and no tick of colour at the card's head.
+- **A bar's prices are one colour.** In the legend the open, the high, the low and the close are
+  the bar's: a rise's colour or a fall's, the letters before them in the label's. One coloured
+  figure among three plain ones read as four things. The change is from the close before and has
+  its own colour.
+- **Under a finger the legend is one line.** Where the four prices have no room beside the name
+  on a touch screen, the close and the change stand alone, with no letter, the volume after them
+  only where it fits; all of it comes while a bar is under the crosshair. The type is not made
+  smaller to fit more: less is shown.
+- **A figure on an axis is plain.** A scale's labels, the last price's tag, a value's, an order's,
+  the crosshair's pills and the card beside the crosshair are all at 400. The fill, the outline or
+  the colour says which one a figure is; a bold one in a column of plain ones only reads as louder,
+  and takes more of the axis. On the time axis the largest step on view alone is strong (a year
+  among months, a month among days, a day among times), so where it starts is read at a glance;
+  where every label is of one step, none is.
+- **The price axis is as wide as its figures**, and no wider: 8 px before them, 6 after, for a label
+  and a tag alike. What it does not take is the bars'. A label has no tick beside it (the grid's line
+  meets the axis there), and is in `text-dim`, not `text-muted`: the scale is read all day.
+- **A price is said once.** A level line's price is on the axis, not beside the line as well.
+- **An indicator's row reads by its name.** The name is strong and in the text's ink, what it is set
+  to after it in the quiet ink, its values in their lines' colours. Rows that do not fit their pane
+  fold behind their count; they never lie over the pane below.
+- **A list's row at rest is its name.** Where a pointer hovers, a row's buttons come with it and take
+  no room before; one that says a state (hidden, locked) stays. The row's height never changes.
+- **The crosshair is dashed**, so it is not taken for a line somebody drew. Its tags are dark with
+  light words on both grounds; a light grey one on white looked switched off.
 - The grid is the quietest thing drawn.
+
+### The finance charts
+
+Their shapes are in one place (`packages/core/src/finance/marks.ts`), so a bar, a ring, an area
+and a dot are the same ones on every chart:
+
+- A bar takes the larger part of a golden cut of its place, is square at its foot and has the one
+  3 px corner at the end its value is at. Only a stack's last part has it.
+- Parts that touch (a donut's slices, a matrix's cells) are parted by 2 px of the ground, not by a
+  drawn line, and the gap is as wide at a ring's inner rim as at its outer.
+- An area is strongest by its line and fades to its own colour at no strength at its foot; what
+  hangs from zero fades towards zero.
+- What is pointed at stays as it is and the others step back; nothing swells, lights up or moves
+  out of its place.
+- Grid lines go across, for reading a value; along x there are labels alone, but on a chart whose
+  x is a value too (a scatter, a counter-clock). Zero's line is a step stronger than the rest.
+- A legend and the card by the pointer write a name in the quiet ink and its figure in the text's,
+  the figures in line at the right. No colon between them.
+- The colours of a rise and a fall are for money made or lost and a side of the book. A ratio, a
+  total and a subtotal are in the text's ink or a grey.
+- A 3D chart's box is as large as its room allows with its labels beside it, and one size in one
+  place at every turn. Its legend goes in a corner where the chart is wide enough for both.
+- A chart with nothing to show is its ground and, where the app gives one, a line in the quiet ink
+  in its middle: no axes of made-up numbers behind it.
+- A gauge's needle is slim, one piece from hub to tip, and stops short of the ring; the figure is
+  under the hub, clear of it.
 
 ## Layout
 
@@ -266,6 +335,10 @@ The chart is the page; everything above is its frame. On it:
   across.
 - A control is at least 20 px each way under a pointer and 32 px under a finger, whatever it
   looks like.
+- **A dialog's box grows with its type.** Its sizes are written at the look's scale
+  (`--tcw-scale`): 377, 480, 610 or 776 px wide on a laptop, 1.27 times that on a 4K screen. A
+  dialog that is a list (the symbol search, the indicators, the shortcuts) is also taller on a
+  tall screen, up to 61.8% of it.
 - The chart keeps the most room. A panel that opens takes a fixed height, so the chart does not
   jump as rows come and go.
 
@@ -287,7 +360,7 @@ they line up.
 
 A ground or a colour changing under the pointer takes **120 ms**, on one curve. What comes
 in over the chart (a menu, a dialog) takes 110 to 260 ms and does not move far. Nothing moves to be noticed: no bounce, no pulse on a price, and
-no new kind of movement. With `prefers-reduced-motion` everything is immediate. A price that changes
+no new kind of movement. A widget's first bars come in once, as it opens (`entrance`), and never again on a symbol, an interval or a tick; the app can turn it off. With `prefers-reduced-motion` everything is immediate. A price that changes
 just changes.
 
 ## Voice & Content Strategy
@@ -310,7 +383,8 @@ just changes.
 - **Quiet button** (a toolbar's control, a tool, a row's action): no ground and no border at
   rest, the `hover` ground under the pointer, the `picked` ground when it is on. An outline
   around a button is not used: a button is filled, neutral or quiet.
-- **Field** (a number, a text, a select): the one part that keeps a 1 px line at rest, in
+- **Field** (a number, a text, a select): 28 px, as tall as the buttons beside it; 36 px in the order ticket
+  (`field-order`), where a figure is money. The one part that keeps a 1 px line at rest, in
   `border-strong`, as the line says "type here". **On focus the line takes the muted text's
   colour; no outline and no glow is added around it.** A field in focus must still be told
   from one at rest: the focused line is 3:1 or more against the line at rest and against the
@@ -324,6 +398,8 @@ just changes.
   figures right, the row's actions straight after its last figure. A count beside a tab is a
   plain number, not a pill.
 - **Menu, dialog, tooltip**: the `elevated` ground, the one corner, the one shadow.
+- **Form in a panel**: each name over its control, every control the column's width; choices on one line, by
+  their codes where the words do not fit. **Rows of a dialog** are one height, whatever control they hold.
 - **Keyboard focus** on anything but a field is a 2 px ring in the text's colour (`--tcw-ring`),
   shown for the keyboard only (`:focus-visible`). In forced colours every focus is a system
   outline.

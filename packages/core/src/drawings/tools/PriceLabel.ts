@@ -1,8 +1,9 @@
-import type { DrawingState, Point, ViewportState } from '@tradecanvas/commons';
+import type { DrawingState, Point, ScreenArea, ViewportState } from '@tradecanvas/commons';
 import { DrawingBase } from '../DrawingBase.js';
 import { formatDrawingPrice } from './labels.js';
 import { BoxCache, boxFont } from './textBox.js';
-import { labelInk, textSize } from '../drawingLook.js';
+import { textSize } from '../drawingLook.js';
+import { tagColors } from '../../ui/tagColors.js';
 
 /** How far the label's box sits right of and above its point, px. */
 const OFFSET_X = 14;
@@ -42,6 +43,10 @@ export class PriceLabelTool extends DrawingBase {
     return { x: p.x + OFFSET_X, y: p.y - OFFSET_Y - h / 2, w: Math.ceil(textW) + PAD_X * 2, h };
   }
 
+  override area(state: DrawingState, viewport: ViewportState): ScreenArea | null {
+    return this.areaBy(this.anchorPixels(state, viewport), state, true);
+  }
+
   render(ctx: CanvasRenderingContext2D, state: DrawingState, viewport: ViewportState, selected: boolean): void {
     if (state.anchors.length < 1) return;
     const p = this.anchorToPixel(state.anchors[0], viewport);
@@ -59,9 +64,9 @@ export class PriceLabelTool extends DrawingBase {
     ctx.lineTo(b.x, b.y + b.h);
     ctx.stroke();
 
-    this.fillBox(ctx, b, state.style.color);
-    // Black or white, whichever reads on its colour, in either theme.
-    ctx.fillStyle = state.style.textColor ?? labelInk(state.style.color);
+    const tag = tagColors(state.style.color);
+    this.fillBox(ctx, b, tag.fill);
+    ctx.fillStyle = state.style.textColor ?? tag.ink;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText(this.text(state, viewport), b.x + PAD_X, b.y + b.h / 2);
